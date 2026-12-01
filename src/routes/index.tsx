@@ -79,6 +79,7 @@ import { MotionHighlights } from "@/components/sensing/MotionHighlights";
 import { useCameraTracking } from "@/components/sensing/useCameraTracking";
 import { CoordinationScreen } from "@/components/coordination/CoordinationScreen";
 import { useCoordinationRun } from "@/components/coordination/useCoordinationRun";
+import { coordinationWallSurface } from "@/lib/coordination";
 import { supabase } from "@/integrations/supabase/client";
 import { MicAnalyser, silentLevels, type AudioLevelProvider } from "@/lib/audio";
 import { CALIBRATION_PATTERN, calibrationSurface } from "@/lib/motion";
@@ -993,6 +994,60 @@ export function Studio() {
     };
     void applyProject(p, new Map());
     setSavedAt(null);
+  };
+
+  /**
+   * A ready show for the coordination program: one wall surface over the camera's projector
+   * and the setup pointing at it. The camera calibration comes along, since it belongs to
+   * where the camera hangs, not to a show.
+   */
+  const newCoordinationShow = async () => {
+    const nextOutputs = defaultOutputs();
+    const keepCamera = nextOutputs.some((o) => o.id === camera.outputId);
+    const nextCamera = keepCamera ? camera : defaultCamera();
+    const output = nextOutputs.find((o) => o.id === nextCamera.outputId) ?? nextOutputs[0];
+    const wall = coordinationWallSurface(
+      `s${Date.now()}w`,
+      output?.id ?? "out1",
+      output?.region ?? defaultRegion(),
+    );
+    const p: Project = {
+      id: `p${Date.now()}`,
+      name: "Coordination program",
+      updatedAt: Date.now(),
+      surfaces: [wall],
+      globals: defaultGlobals(),
+      media: [],
+      sounds: [],
+      room: defaultRoom(),
+      reverb: defaultReverb(),
+      testPattern: "off",
+      outputs: nextOutputs,
+      scenes: [],
+      timeline: [],
+      timelineTracks: defaultTimelineTracks(),
+      timelineClips: [],
+      soundPaths: [],
+      camera: nextCamera,
+      coordination: { ...defaultCoordination(), wallSurfaceId: wall.id },
+    };
+    await applyProject(p, new Map());
+    // saved straight away, so it is in the list of shows for the next time
+    await persist(p);
+    setView("coordination");
+  };
+
+  /** A surface over the camera's projector, used as the wall area from now on. */
+  const addCoordinationWall = () => {
+    const output = outputs.find((o) => o.id === camera.outputId) ?? outputs[0];
+    const wall = coordinationWallSurface(
+      `s${Date.now()}w`,
+      output?.id ?? "out1",
+      output?.region ?? defaultRegion(),
+    );
+    setSurfaces((prev) => [...prev, wall]);
+    setSelectedId(wall.id);
+    setCoordination((prev) => ({ ...prev, wallSurfaceId: wall.id }));
   };
 
   // ----- output windows -----
@@ -3254,6 +3309,11 @@ export function Studio() {
                       setView("stage");
                       setCalibrating(true);
                     }}
+                    tracking={tracking}
+                    camera={camera}
+                    outputs={outputs}
+                    onAddWallSurface={addCoordinationWall}
+                    onNewShow={() => void newCoordinationShow()}
                   />
                 </div>
               </div>

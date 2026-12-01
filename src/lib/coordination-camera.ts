@@ -1,5 +1,10 @@
 import { GRID_H, GRID_W, cameraToCanvas } from "./motion";
-import type { CameraConfig, CoordinationSetup, OutputScreen } from "./types";
+import {
+  defaultRegion,
+  type CameraConfig,
+  type CoordinationSetup,
+  type OutputScreen,
+} from "./types";
 import { quadToUnit, uvToStage, type Pt } from "./warp";
 
 /** Moving grid cells a field needs before it counts as hit, as for surfaces in a show. */
@@ -36,6 +41,36 @@ export const canvasToWallCm = (
       yCm: setup.bottomAboveFloorCm + (1 - v) * setup.heightCm,
     };
   };
+};
+
+/**
+ * A spot on the show canvas to the camera picture (0..1): the reverse of `cameraToCanvas`.
+ * null until the camera is calibrated.
+ */
+export const canvasToCamera = (
+  camera: CameraConfig,
+  outputs: OutputScreen[],
+): ((p: Pt) => Pt) | null => {
+  const corners = camera.corners;
+  if (!corners || corners.length !== 4) return null;
+  // the corners mark one projector's picture, which is only a slice of the show canvas
+  const output = outputs.find((o) => o.id === camera.outputId) ?? outputs[0];
+  const region = output?.region ?? defaultRegion();
+  return (p) =>
+    uvToStage(corners, (p.x - region.x) / (region.w || 1), (p.y - region.y) / (region.h || 1));
+};
+
+/** A spot in the wall area (cm) to the camera picture (0..1), or null without a calibration. */
+export const wallCmToCamera = (
+  camera: CameraConfig,
+  outputs: OutputScreen[],
+  setup: CoordinationSetup,
+  wallCorners: Pt[],
+): ((xCm: number, yCm: number) => Pt) | null => {
+  const toCamera = canvasToCamera(camera, outputs);
+  if (!toCamera) return null;
+  const toCanvas = wallCmToCanvas(setup, wallCorners);
+  return (xCm, yCm) => toCamera(toCanvas(xCm, yCm));
 };
 
 /**

@@ -3,12 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   HIT_MARGIN_CM,
   buildFieldMask,
+  canvasToCamera,
+  wallCmToCamera,
   canvasToWallCm,
   countInMask,
   maskSize,
   wallCmToCanvas,
 } from "./coordination-camera";
-import { GRID_H, GRID_W } from "./motion";
+import { GRID_H, GRID_W, cameraToCanvas } from "./motion";
 import {
   defaultBlend,
   upgradeCamera,
@@ -128,5 +130,43 @@ describe("countInMask", () => {
     const cells = new Uint8Array([1, 1, 0, 1, 1]);
     expect(countInMask(cells, mask)).toBe(2);
     expect(countInMask(new Uint8Array(5), mask)).toBe(0);
+  });
+});
+
+describe("canvasToCamera", () => {
+  it("is the reverse of cameraToCanvas, also for a skewed camera on the second projector", () => {
+    const twoProjectors: OutputScreen[] = [
+      { id: "out1", name: "Left", region: { x: 0, y: 0, w: 0.5, h: 1 }, blend: defaultBlend() },
+      { id: "out2", name: "Right", region: { x: 0.5, y: 0, w: 0.5, h: 1 }, blend: defaultBlend() },
+    ];
+    const skewed: CameraConfig = {
+      ...camera,
+      outputId: "out2",
+      corners: [
+        { x: 0.2, y: 0.15 },
+        { x: 0.85, y: 0.2 },
+        { x: 0.8, y: 0.9 },
+        { x: 0.15, y: 0.8 },
+      ],
+    };
+    const toCamera = canvasToCamera(skewed, twoProjectors)!;
+    const toCanvas = cameraToCanvas(skewed, twoProjectors)!;
+    for (const p of [
+      { x: 0.6, y: 0.3 },
+      { x: 0.75, y: 0.5 },
+      { x: 0.95, y: 0.9 },
+    ]) {
+      const back = toCanvas(toCamera(p))!;
+      expect(back.x).toBeCloseTo(p.x, 6);
+      expect(back.y).toBeCloseTo(p.y, 6);
+    }
+  });
+
+  it("puts the wall area where the camera sees it", () => {
+    const toCamera = wallCmToCamera(camera, outputs, setup, wallCorners)!;
+    const middle = toCamera(160, 120);
+    expect(middle.x).toBeCloseTo(0.5, 6);
+    expect(middle.y).toBeCloseTo(0.5, 6);
+    expect(canvasToCamera({ ...camera, corners: null }, outputs)).toBeNull();
   });
 });

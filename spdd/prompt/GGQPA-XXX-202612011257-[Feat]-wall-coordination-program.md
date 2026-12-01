@@ -17,6 +17,7 @@ Byg et koordineringsprogram i Prism, som PO på en osteopatklinik kan sætte op 
 - "Hastighed" er ét valg, der styrer både, hvor længe et felt vises, og pausen før næste felt. PO vælger den med en slider fra langsom til hurtig (tid pr. felt 5,0-1,0 s; pausen er 40 % af den tid).
 - PO vælger den samlede tid med en slider (30 s til 10 min i trin på 30 s).
 - Hastighed og samlet tid blev ændret fra faste valg til slidere 1. december 2026 efter ønske fra kravstilleren, så testen er mere fleksibel.
+- Samme dag tilføjet: felterne vises på kamerabilledet, en vægflade kan tilføjes fra Setup, og "New coordination show" laver et færdigt show (opgave 14-16). Programmet bruger stadig én flade som vægområde ad gangen.
 - Opsætning (vægområde og mål i cm) gemmes i showet, som kamerakalibreringen gør. Kundedata gemmes ikke.
 - Dyr er kun et forslag til dual task, og PO markerer ikke svar i programmet (kravstillerens svar).
 - **Valgt i canvaset ud fra det svar, skal bekræftes**: første version bruger et **tal fra 1 til 9** i midten, som kunden siger højt. Det kræver ingen billeder og ingen licens. Resultatet viser, hvor mange tal der blev vist, og PO noterer selv, hvor mange der blev sagt rigtigt. Det afviger fra AC 5 og AC 6 ("dyr 4/5").
@@ -395,13 +396,25 @@ Rækkefølgen følger afhængighederne. Hver opgave er færdig, når dens kriter
 
 1. Responsibility: PO's skærm.
 2. Props: `setup`, `onSetup(patch: Partial<CoordinationSetup>)`, `surfaces`, `run: CoordinationRun`, `cameraOn: boolean`, `cameraCalibrated: boolean`, `onCalibrate(): void`.
-3. Sections:
+3. Layout (efter skitse fra kravstilleren 1. december 2026):
+   - Øverst tre store faneblade med ikon: **Setup** (`Box`), **Settings** (`Settings`), **Run** (`Play`). Det valgte faneblad har appens `primary`-farve (rød-orange) som kant, svag farvet baggrund og et svagt lysskær. Bruger den eksisterende `Tabs`-komponent.
+   - Hvert faneblad har to kolonner: til venstre et panel med ikon og overskrift og fanebladets indhold, til højre en tegning af væggen (`WallDiagram`). Under `lg` ligger de under hinanden.
+   - Når en kørsel starter eller slutter, skiftes der automatisk til **Run**.
+   - Fanebladet **Run** viser en lille advarselsprik, når Start ikke er mulig.
+4. Sections:
    - **Setup**: vælg vægområde blandt fladerne, bredde, højde og afstand fra gulvet i cm (tages først over, når feltet forlades, og begrænses til de tilladte værdier), kamerastatus (on/off, calibrated/not calibrated) og en knap "Calibrate camera", der bruger den eksisterende kalibrering. Knappen kræver, at kameraet er tændt, som i kamerasektionen. Låst, mens der køres.
-   - **Settings**: Limbs (Hands, Feet, Both), Difficulty (Easy, Normal, Hard, med diameter i cm), Speed (slider fra langsom til venstre til hurtig til højre, med teksten fx "2.5 s per field · 1.0 s pause"), Dual task (switch, "Shows a number in the middle that the customer says out loud"), Duration (slider 30 s-10 min, med teksten fx "2:00"). Sliderne bruger den eksisterende `Slider`-komponent som i kamerasektionen. Låst, mens der køres.
+   - **Settings**: Limbs (Hands, Feet, Both), Difficulty (Easy, Normal, Hard, med diameter i cm), Speed (slider fra langsom til venstre til hurtig til højre, med teksten fx "2.5 s per field · 1.0 s pause"), Dual task (switch, "Shows a number in the middle that the customer says out loud"), Duration (slider 30 s-10 min, med teksten fx "2:00"). Sliderne bruger den eksisterende `Slider`-komponent som i kamerasektionen, og farven fyldes fra venstre på begge (Speed spejler værdien i stedet for at vende slideren om). Låst, mens der køres.
    - **Run**: Start (deaktiveret med listen af `problems` under knappen), Stop under kørsel, resterende tid, aktuel optælling, og teksten "Watch that the customer keeps looking at the middle."
-   - **Result**: `formatResult` med stor skrift, når kørslen er slut eller stoppet, en linje om at resultatet ikke gemmes, og knappen "New customer" (`reset`).
-4. Constraints: bruger de eksisterende UI-komponenter (`Button`, `Select`, `Switch`, `Input`) og samme engelske sprog som resten af editoren.
-5. Completion: alle indstillinger kan vælges, og Start er kun mulig uden problemer.
+   - **Result** (i fanebladet Run): `formatResult` med stor skrift, når kørslen er slut eller stoppet, en linje om at resultatet ikke gemmes, og knappen "New customer" (`reset`).
+5. `WallDiagram` (`src/components/coordination/WallDiagram.tsx`): en SVG-tegning i målestok af vægområdet.
+   - Props: `setup: CoordinationSetup`, `fields: { xCm: number; yCm: number; radiusCm: number; limb: Limb }[]`, `center: CenterMark`, `bands?: Limb[]`.
+   - Tegner gulv med perspektivgitter, vægområdet som rektangel med `primary`-kant og lysskær, mål med pile ("300 cm" over, "200 cm" til højre, og afstanden fra gulvet, når den er over 0), og en person på 175 cm, der står på gulvet midt for, i samme målestok.
+   - **Setup**: kun væggen og personen.
+   - **Settings**: hånd- og fodbåndet som stiplede bånd for de valgte lemmer og et eksempelfelt for hvert lem i den valgte størrelse (hånd til venstre, fod til højre, mindste afstand fra midten).
+   - **Run**: det aktuelle felt og punkt eller tal, som projektoren viser lige nu.
+   - Farver: hånd-felter cyan og fod-felter orange som i `CoordinationOverlay`.
+6. Constraints: bruger de eksisterende UI-komponenter (`Button`, `Select`, `Switch`, `Input`, `Slider`, `Tabs`, `LabeledRow`), appens farvetokens og samme engelske sprog som resten af editoren. Ingen nye pakker.
+7. Completion: alle indstillinger kan vælges, Start er kun mulig uden problemer, og tegningen følger målene i Setup.
 
 ### 11. Create Component - `src/components/coordination/CoordinationOverlay.tsx` og Update `src/routes/output.tsx`
 
@@ -440,6 +453,46 @@ Rækkefølgen følger afhængighederne. Hver opgave er færdig, når dens kriter
 1. Responsibility: afgøre, om "ramt = bevægelse foran feltet" er godt nok (analysen, åbent punkt 6).
 2. Logic: mål og noter for hånd og fod og for hver sværhedsgrad: andel rigtige ramt, falske ramt med en hånd 10-20 cm fra væggen, maskens størrelse i celler (vist i PO's skærm under udvikling), og om kroppen skjuler fodfelterne. Afprøv mindst to kameraplaceringer i loftet.
 3. Completion: resultatet skrives i `spdd/analysis/` som en note og bruges med `/spdd-prompt-update`, før programmet vises for klinikken.
+
+### 14. Create Component - `src/components/coordination/CameraFieldView.tsx` (felterne på kamerabilledet)
+
+Tilføjet 1. december 2026 efter ønske fra kravstilleren: man skal kunne se, hvor på kamerabilledet felterne kommer frem, ikke kun kalibreringen.
+
+1. Responsibility: vise det levende kamerabillede i fanebladet Run med vægområdet, hvor felterne kan komme, det aktuelle felt og de celler, kameraet lytter efter i feltet. Bruges, når opstillingen afprøves med kamera.
+2. Ny ren funktion i `src/lib/coordination-camera.ts`:
+   - `canvasToCamera(camera: CameraConfig, outputs: OutputScreen[]): ((p: Pt) => Pt) | null`: den omvendte af `cameraToCanvas`. Punktet omregnes til kamerets projektor (`region`) og derfra med `uvToStage(camera.corners, u, v)` til kamerabilledet (0..1). `null` uden kalibrering.
+   - `wallCmToCamera(camera, outputs, setup, wallCorners): ((xCm: number, yCm: number) => Pt) | null`: `wallCmToCanvas` efterfulgt af `canvasToCamera`.
+   - Test: `canvasToCamera` og `cameraToCanvas` er hinandens omvendte for en skæv kalibrering på en af to projektorer.
+3. Props: `tracking: CameraTracking`, `camera: CameraConfig`, `outputs: OutputScreen[]`, `setup: CoordinationSetup`, `wall: Surface | null`, `bands: Limb[]`, `field: { xCm: number; yCm: number; radiusCm: number; limb: Limb } | null`.
+4. Logic:
+   - Bygger på `CameraView` fra kamerabranchen, som allerede viser bevægelse som blå celler.
+   - Over billedet en SVG i billedets koordinater (0..1): vægområdets fire hjørner som omrids i `primary`-farve, hånd- og fodbåndet som svage, stiplede områder for de valgte lemmer, og det aktuelle felt som cirkel (36 punkter) i feltets farve.
+   - Feltets maske (`buildFieldMask`) tegnes som svage firkanter i feltets farve, så man kan se, hvilke celler der skal bevæge sig.
+   - Kameraet slukket: teksten "Turn the camera on to see where the fields are in its picture." og en knap "Turn camera on" (`tracking.start()`). Ingen kalibrering: "Calibrate the camera to see the wall area in its picture."
+5. Placering: i fanebladet Run under panelet Run, med overskriften "What the camera sees".
+6. Completion: med tændt og kalibreret kamera ses vægområdet og hvert nyt felt det rigtige sted i kamerabilledet.
+
+### 15. Update Component - "Add wall surface" i fanebladet Setup
+
+Tilføjet 1. december 2026 efter ønske fra kravstilleren: man skal kunne tilføje en flade fra Setup uden at gå over i Stage.
+
+1. Ny ren funktion i `src/lib/coordination.ts`: `coordinationWallSurface(id: string, outputId: string, region: OutputRegion): Surface`. Laver en flade med navnet "Coordination wall", kilde `BLANK_SOURCE`, `fit: "stretch"`, `audioSource: "master"`, på projektoren `outputId` og med hjørner over hele dens billede (`region`). Test: hjørnerne følger `region`.
+2. `CoordinationScreen` får prop'en `onAddWallSurface(): void` og en knap "Add wall surface" ved "Wall area" (låst under kørsel).
+3. `index.tsx`: knappen laver en flade med `coordinationWallSurface` på kameraets projektor (`camera.outputId`, eller første projektor), føjer den til `surfaces` og vælger den som vægområde (`wallSurfaceId`).
+4. Hjælpeteksten i Setup siger, at fladen dækker hele projektorbilledet, så bredde og højde er hele billedets mål på væggen. Fladens hjørner kan bagefter flyttes i Stage som enhver anden flade.
+
+### 16. Update Editor - "New coordination show" (færdigt program)
+
+Tilføjet 1. december 2026 efter ønske fra kravstilleren: et færdigt program, hvor fladen og det hele er sat op, så man bare kan trykke Start.
+
+1. Knap "New coordination show" øverst i fanebladet Setup med teksten "A new show with the wall surface and setup ready. Keeps this show's camera calibration."
+2. `index.tsx`, `newCoordinationShow()`:
+   - Laver et nyt show som `newProject`, men med navnet "Coordination program", standardprojektorerne og én flade fra `coordinationWallSurface` over hele kameraets projektor.
+   - `coordination` peger på den flade med standardmålene (300 × 200 cm fra gulvet).
+   - `camera` tages med fra det åbne show (kamera, kalibrering og følsomhed), hvis kameraets projektor findes i det nye show. Ellers bruges standardkameraet. Kalibreringen afhænger af, hvor kameraet hænger, og skal kun laves igen, hvis kameraet eller projektoren er flyttet.
+   - Showet åbnes med `applyProject`, gemmes med det samme (`persist`), så det ligger i listen over shows, og visningen skifter til Coordination.
+3. Constraints: intet om kunder gemmes. Det åbne show bliver ikke ændret.
+4. Completion: ét klik giver et show, hvor Start er mulig, når kameraet er kalibreret og målene passer til væggen.
 
 ## Norms
 

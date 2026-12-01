@@ -1,4 +1,10 @@
-import type { CameraConfig, CoordinationSetup, Surface } from "./types";
+import {
+  BLANK_SOURCE,
+  type CameraConfig,
+  type CoordinationSetup,
+  type OutputRegion,
+  type Surface,
+} from "./types";
 import type { Pt } from "./warp";
 
 /*
@@ -414,3 +420,35 @@ export const formatResult = (tally: Tally, state: RunState): string => {
   if (state.dualTask) parts.push(`Numbers shown ${tally.digitsShown}`);
   return parts.join(" · ");
 };
+
+/**
+ * A surface over a projector's whole picture, to use as the wall area. Black, since the
+ * program draws over it while it runs; its corners can be moved in Stage like any other.
+ */
+export const coordinationWallSurface = (
+  id: string,
+  outputId: string,
+  region: OutputRegion,
+): Surface => ({
+  id,
+  name: "Coordination wall",
+  source: BLANK_SOURCE,
+  corners: [
+    { x: region.x, y: region.y },
+    { x: region.x + region.w, y: region.y },
+    { x: region.x + region.w, y: region.y + region.h },
+    { x: region.x, y: region.y + region.h },
+  ],
+  opacity: 1,
+  hueShift: 0,
+  visible: true,
+  fit: "stretch",
+  flipH: false,
+  flipV: false,
+  rotate: 0,
+  audioSource: "master",
+  outputId,
+  renderW: 1280,
+  renderH: 720,
+  lockAspect: false,
+});

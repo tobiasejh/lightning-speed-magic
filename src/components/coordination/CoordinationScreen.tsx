@@ -1,4 +1,17 @@
-import { Crosshair, Play, RotateCcw, Square, TriangleAlert } from "lucide-react";
+import {
+  Box,
+  Crosshair,
+  Play,
+  Plus,
+  RotateCcw,
+  Settings as SettingsIcon,
+  Sparkles,
+  Square,
+  TriangleAlert,
+  Trophy,
+  Video,
+  type LucideIcon,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { LabeledRow } from "@/components/common/LabeledRow";
@@ -13,18 +26,26 @@ import {
 } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   DURATION_S,
   FIELD_MS,
   SIZES_CM,
   formatResult,
+  heightRange,
   pauseFor,
+  sideRange,
+  type CenterMark,
   type Difficulty,
+  type Limb,
   type Limbs,
 } from "@/lib/coordination";
-import type { CoordinationSetup, Surface } from "@/lib/types";
+import type { CameraTracking } from "@/components/sensing/useCameraTracking";
+import type { CameraConfig, CoordinationSetup, OutputScreen, Surface } from "@/lib/types";
 
+import { CameraFieldView } from "./CameraFieldView";
 import type { CoordinationRun } from "./useCoordinationRun";
+import { WallDiagram } from "./WallDiagram";
 
 type Props = {
   setup: CoordinationSetup;
@@ -34,6 +55,14 @@ type Props = {
   cameraOn: boolean;
   cameraCalibrated: boolean;
   onCalibrate: () => void;
+  /** the camera and projectors, for the picture with the fields in it */
+  tracking: CameraTracking;
+  camera: CameraConfig;
+  outputs: OutputScreen[];
+  /** adds a surface over the projector's whole picture and uses it as the wall area */
+  onAddWallSurface: () => void;
+  /** opens a new show with the wall surface and setup ready */
+  onNewShow: () => void;
 };
 
 const LIMBS: { value: Limbs; label: string }[] = [
@@ -50,15 +79,29 @@ const DIFFICULTIES: { value: Difficulty; label: string }[] = [
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
+/** Field time to slider position and back: the longest time sits on the left. */
+const mirrorFieldMs = (ms: number) => FIELD_MS.max + FIELD_MS.min - ms;
+
 const clock = (ms: number) => {
   const s = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({
+  title,
+  icon: Icon,
+  children,
+}: {
+  title: string;
+  icon: LucideIcon;
+  children: ReactNode;
+}) {
   return (
-    <section className="space-y-3 rounded-lg border border-border bg-card/60 p-4">
-      <h2 className="text-sm font-semibold">{title}</h2>
+    <section className="space-y-3 rounded-xl border border-border bg-card/60 p-5">
+      <h2 className="flex items-center gap-2 text-lg font-semibold">
+        <Icon className="size-5 text-primary" />
+        {title}
+      </h2>
       {children}
     </section>
   );
@@ -147,6 +190,23 @@ function CmField({
   );
 }
 
+type Tab = "setup" | "settings" | "run";
+
+const TABS: { value: Tab; label: string; icon: LucideIcon }[] = [
+  { value: "setup", label: "Setup", icon: Box },
+  { value: "settings", label: "Settings", icon: SettingsIcon },
+  { value: "run", label: "Run", icon: Play },
+];
+
+/** The drawing of the wall, in a dark panel of its own. */
+function DiagramPanel({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-center rounded-xl border border-border bg-background/70 p-4">
+      {children}
+    </div>
+  );
+}
+
 /** The PO's screen for the coordination program: setup, settings, the run and the result. */
 export function CoordinationScreen({
   setup,
@@ -156,37 +216,115 @@ export function CoordinationScreen({
   cameraOn,
   cameraCalibrated,
   onCalibrate,
+  tracking,
+  camera,
+  outputs,
+  onAddWallSurface,
+  onNewShow,
 }: Props) {
   const { settings, setSettings, state, problems, running, starting, notice } = run;
+  const wall = surfaces.find((surface) => surface.id === setup.wallSurfaceId) ?? null;
   const locked = running || starting;
   const finished = state?.phase === "finished";
   const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+  const [tab, setTab] = useState<Tab>("setup");
+
+  // a run is followed on the Run tab, wherever it was started from
+  useEffect(() => {
+    if (locked) setTab("run");
+  }, [locked]);
+
+  const limbs: Limb[] =
+    settings.limbs === "hands" ? ["hand"] : settings.limbs === "feet" ? ["foot"] : ["hand", "foot"];
+
+  // one example field per limb in the chosen size: hands to the left, feet to the right
+  const radiusCm = SIZES_CM[settings.difficulty] / 2;
+  const sideways = sideRange(setup, radiusCm);
+  const examples = limbs.flatMap((limb) => {
+    const heights = heightRange(limb, setup, radiusCm);
+    if (!sideways || !heights) return [];
+    const offset = limb === "hand" ? -sideways.min : sideways.min;
+    return [
+      { xCm: setup.widthCm / 2 + offset, yCm: (heights.min + heights.max) / 2, radiusCm, limb },
+    ];
+  });
+
+  // what the projector shows right now, or the dot before a run
+  const liveCenter: CenterMark = !state
+    ? { kind: "dot" }
+    : state.phase === "finished"
+      ? null
+      : state.dualTask && state.digit !== null
+        ? { kind: "digit", value: state.digit }
+        : { kind: "dot" };
+  const liveFields = state?.field ? [state.field] : [];
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <div className="space-y-4">
-        <Section title="Setup">
+    <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)} className="space-y-4">
+      <TabsList className="grid h-auto w-full grid-cols-3 gap-2 rounded-xl border border-border bg-card/60 p-1.5">
+        {TABS.map(({ value, label, icon: Icon }) => (
+          <TabsTrigger
+            key={value}
+            value={value}
+            className="relative h-12 gap-2 rounded-lg border border-transparent text-base text-muted-foreground hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-primary/15 data-[state=active]:text-foreground data-[state=active]:shadow-[0_0_24px_-6px_var(--color-primary)]"
+          >
+            <Icon className="size-5" />
+            {label}
+            {value === "run" && !locked && problems.length > 0 && (
+              <span
+                className="absolute right-3 top-3 size-2 rounded-full bg-destructive"
+                title="Start is not possible yet"
+              />
+            )}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+
+      <TabsContent value="setup" className="mt-0 grid gap-4 lg:grid-cols-2">
+        <Section title="Setup" icon={Box}>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary/10 p-3">
+            <p className="text-xs text-muted-foreground">
+              A new show with the wall surface and setup ready. Keeps this show's camera
+              calibration.
+            </p>
+            <Button size="sm" disabled={locked} onClick={onNewShow}>
+              <Sparkles className="size-4" /> New coordination show
+            </Button>
+          </div>
           <p className="text-xs text-muted-foreground">
             Lay one surface exactly over a measured rectangle on the wall, from the floor up if feet
-            are used. Saved with this show. Nothing about the customer is saved.
+            are used. "Add wall surface" covers the projector's whole picture, so width and height
+            are the size of the whole picture on the wall. Saved with this show. Nothing about the
+            customer is saved.
           </p>
           <Row label="Wall area" hint="The surface that covers the measured rectangle">
-            <Select
-              value={setup.wallSurfaceId ?? ""}
-              onValueChange={(id) => onSetup({ wallSurfaceId: id })}
-              disabled={locked}
-            >
-              <SelectTrigger className="h-8 w-48" aria-label="Wall area surface">
-                <SelectValue placeholder="Choose a surface" />
-              </SelectTrigger>
-              <SelectContent>
-                {surfaces.map((surface) => (
-                  <SelectItem key={surface.id} value={surface.id}>
-                    {surface.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                value={setup.wallSurfaceId ?? ""}
+                onValueChange={(id) => onSetup({ wallSurfaceId: id })}
+                disabled={locked}
+              >
+                <SelectTrigger className="h-8 w-48" aria-label="Wall area surface">
+                  <SelectValue placeholder="Choose a surface" />
+                </SelectTrigger>
+                <SelectContent>
+                  {surfaces.map((surface) => (
+                    <SelectItem key={surface.id} value={surface.id}>
+                      {surface.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={locked}
+                title="Add a surface over the projector's whole picture and use it as the wall area"
+                onClick={onAddWallSurface}
+              >
+                <Plus className="size-4" /> Add wall surface
+              </Button>
+            </div>
           </Row>
           <Row label="Width">
             <CmField
@@ -233,8 +371,13 @@ export function CoordinationScreen({
             </Button>
           </Row>
         </Section>
+        <DiagramPanel>
+          <WallDiagram setup={setup} className="max-h-[26rem] w-full" />
+        </DiagramPanel>
+      </TabsContent>
 
-        <Section title="Settings">
+      <TabsContent value="settings" className="mt-0 grid gap-4 lg:grid-cols-2">
+        <Section title="Settings" icon={SettingsIcon}>
           <Row label="Limbs">
             <Choice
               label="Limbs"
@@ -264,14 +407,16 @@ export function CoordinationScreen({
             <Slider
               title="Set how long a field stays up; the pause before the next follows"
               thumbLabel="Speed"
-              // slow (a long time per field) on the left, fast on the right
-              inverted
-              value={[settings.fieldMs]}
+              // Slow (a long time per field) on the left, fast on the right. The value is
+              // mirrored rather than the slider inverted, so it fills from the left like the others.
+              value={[mirrorFieldMs(settings.fieldMs)]}
               min={FIELD_MS.min}
               max={FIELD_MS.max}
               step={FIELD_MS.step}
               disabled={locked}
-              onValueChange={([v = settings.fieldMs]) => setSettings({ fieldMs: v })}
+              onValueChange={([v]) => {
+                if (v !== undefined) setSettings({ fieldMs: mirrorFieldMs(v) });
+              }}
             />
           </LabeledRow>
           <Row
@@ -298,62 +443,93 @@ export function CoordinationScreen({
             />
           </LabeledRow>
         </Section>
-      </div>
+        <DiagramPanel>
+          <WallDiagram
+            setup={setup}
+            bands={limbs}
+            fields={examples}
+            center={settings.dualTask ? { kind: "digit", value: 7 } : { kind: "dot" }}
+            className="max-h-[26rem] w-full"
+          />
+        </DiagramPanel>
+      </TabsContent>
 
-      <div className="space-y-4">
-        <Section title="Run">
-          <div className="flex flex-wrap items-center gap-3">
-            {locked ? (
-              <Button variant="destructive" onClick={run.stop}>
-                <Square className="size-4" /> Stop
-              </Button>
-            ) : (
-              <Button disabled={problems.length > 0} onClick={() => void run.start()}>
-                <Play className="size-4" /> Start
-              </Button>
+      <TabsContent value="run" className="mt-0 grid gap-4 lg:grid-cols-2">
+        <div className="space-y-4">
+          <Section title="Run" icon={Play}>
+            <div className="flex flex-wrap items-center gap-3">
+              {locked ? (
+                <Button variant="destructive" onClick={run.stop}>
+                  <Square className="size-4" /> Stop
+                </Button>
+              ) : (
+                <Button disabled={problems.length > 0} onClick={() => void run.start()}>
+                  <Play className="size-4" /> Start
+                </Button>
+              )}
+              {running && state && (
+                <span className="text-2xl font-semibold tabular-nums">
+                  {clock(state.endsAt - performance.now())}
+                </span>
+              )}
+              {starting && (
+                <span className="text-sm text-muted-foreground">Turning the camera on…</span>
+              )}
+            </div>
+            {!locked && problems.length > 0 && (
+              <ul className="space-y-1 text-xs text-destructive">
+                {problems.map((problem) => (
+                  <li key={problem} className="flex items-start gap-2">
+                    <TriangleAlert className="size-4 shrink-0" />
+                    {problem}
+                  </li>
+                ))}
+              </ul>
             )}
+            {notice && <p className="text-xs text-destructive">{notice}</p>}
             {running && state && (
-              <span className="text-2xl font-semibold tabular-nums">
-                {clock(state.endsAt - performance.now())}
-              </span>
+              <p className="text-sm tabular-nums">{formatResult(state.tally, state)}</p>
             )}
-            {starting && (
-              <span className="text-sm text-muted-foreground">Turning the camera on…</span>
-            )}
-          </div>
-          {!locked && problems.length > 0 && (
-            <ul className="space-y-1 text-xs text-destructive">
-              {problems.map((problem) => (
-                <li key={problem} className="flex items-start gap-2">
-                  <TriangleAlert className="size-4 shrink-0" />
-                  {problem}
-                </li>
-              ))}
-            </ul>
-          )}
-          {notice && <p className="text-xs text-destructive">{notice}</p>}
-          {running && state && (
-            <p className="text-sm tabular-nums">{formatResult(state.tally, state)}</p>
-          )}
-          <p className="text-xs text-muted-foreground">
-            Watch that the customer keeps looking at the middle.
-          </p>
-        </Section>
-
-        {finished && state && (
-          <Section title="Result">
-            <p className="text-3xl font-semibold tabular-nums">
-              {formatResult(state.tally, state)}
-            </p>
             <p className="text-xs text-muted-foreground">
-              The result is not saved. Note it in your own system before the next customer.
+              Watch that the customer keeps looking at the middle.
             </p>
-            <Button variant="secondary" onClick={run.reset}>
-              <RotateCcw className="size-4" /> New customer
-            </Button>
           </Section>
-        )}
-      </div>
-    </div>
+
+          <Section title="What the camera sees" icon={Video}>
+            <CameraFieldView
+              tracking={tracking}
+              camera={camera}
+              outputs={outputs}
+              setup={setup}
+              wall={wall}
+              bands={limbs}
+              field={state?.field ?? null}
+            />
+          </Section>
+
+          {finished && state && (
+            <Section title="Result" icon={Trophy}>
+              <p className="text-3xl font-semibold tabular-nums">
+                {formatResult(state.tally, state)}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                The result is not saved. Note it in your own system before the next customer.
+              </p>
+              <Button variant="secondary" onClick={run.reset}>
+                <RotateCcw className="size-4" /> New customer
+              </Button>
+            </Section>
+          )}
+        </div>
+        <DiagramPanel>
+          <WallDiagram
+            setup={setup}
+            fields={liveFields}
+            center={liveCenter}
+            className="max-h-[26rem] w-full"
+          />
+        </DiagramPanel>
+      </TabsContent>
+    </Tabs>
   );
 }

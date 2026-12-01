@@ -12,6 +12,7 @@ import {
   DURATION_S,
   clampDurationS,
   clampFieldMs,
+  coordinationWallSurface,
   pauseFor,
   createRun,
   defaultSettings,
@@ -442,5 +443,27 @@ describe("upgradeCoordination", () => {
     expect(
       upgradeCoordination({ wallSurfaceId: 4 as unknown as string, bottomAboveFloorCm: 400 }),
     ).toMatchObject({ wallSurfaceId: null, bottomAboveFloorCm: 300 });
+  });
+});
+
+describe("coordinationWallSurface", () => {
+  it("covers the projector's whole picture on that projector", () => {
+    const surface = coordinationWallSurface("w1", "out2", { x: 0.5, y: 0, w: 0.5, h: 1 });
+    expect(surface).toMatchObject({ id: "w1", outputId: "out2", visible: true });
+    expect(surface.corners).toEqual([
+      { x: 0.5, y: 0 },
+      { x: 1, y: 0 },
+      { x: 1, y: 1 },
+      { x: 0.5, y: 1 },
+    ]);
+    // a fresh wall surface is accepted as the wall area of a calibrated camera on it
+    expect(
+      validateSetup(
+        setup({ wallSurfaceId: "w1" }),
+        settings(),
+        [surface],
+        calibrated({ outputId: "out2" }),
+      ),
+    ).toEqual([]);
   });
 });
