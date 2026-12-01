@@ -77,6 +77,8 @@ import { CameraCalibration } from "@/components/sensing/CameraCalibration";
 import { CameraPanel } from "@/components/sensing/CameraPanel";
 import { MotionHighlights } from "@/components/sensing/MotionHighlights";
 import { useCameraTracking } from "@/components/sensing/useCameraTracking";
+import { CoordinationScreen } from "@/components/coordination/CoordinationScreen";
+import { useCoordinationRun } from "@/components/coordination/useCoordinationRun";
 import { supabase } from "@/integrations/supabase/client";
 import { MicAnalyser, silentLevels, type AudioLevelProvider } from "@/lib/audio";
 import { CALIBRATION_PATTERN, calibrationSurface } from "@/lib/motion";
@@ -130,6 +132,9 @@ import {
   defaultReverb,
   upgradeReverb,
   upgradeCamera,
+  defaultCoordination,
+  upgradeCoordination,
+  type CoordinationSetup,
   splitOutputsEvenly,
   upgradeOutput,
   upgradeRoom,
@@ -303,6 +308,7 @@ export function Studio() {
   const [outputs, setOutputs] = useState<OutputScreen[]>(defaultOutputs);
   const [camera, setCamera] = useState<CameraConfig>(defaultCamera);
   const [calibrating, setCalibrating] = useState(false);
+  const [coordination, setCoordination] = useState<CoordinationSetup>(defaultCoordination);
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [cues, setCues] = useState<TimelineCue[]>([]);
   const [timelineTracks, setTimelineTracks] = useState<TimelineTrack[]>(defaultTimelineTracks);
@@ -638,6 +644,25 @@ export function Studio() {
     if (!tracking.on) setCalibrating(false);
   }, [tracking.on]);
 
+  // The coordination program: its setup is saved with the show, a customer's run never is.
+  const coordinationRun = useCoordinationRun({
+    setup: coordination,
+    surfaces,
+    outputs,
+    camera,
+    tracking,
+    channel: channelRef,
+    // an open pairing code keeps a Supabase channel open, and nothing may leave the computer
+    paired: pairCode !== null,
+    onBeforeStart: () => {
+      if (showPlaying) pauseShow();
+      setCalibrating(false);
+    },
+  });
+  const { reset: resetCoordinationRun } = coordinationRun;
+  // another show means another setup: the last customer's result goes
+  useEffect(() => resetCoordinationRun(), [projectId, resetCoordinationRun]);
+
   const surfaceVideoOwners = useMemo(() => videoOwners(displaySurfaces), [displaySurfaces]);
   const stageGlobals = useMemo(
     () =>
@@ -801,6 +826,7 @@ export function Studio() {
       setOutputs(project.outputs?.length ? project.outputs.map(upgradeOutput) : defaultOutputs());
       const nextCamera = upgradeCamera(project.camera);
       setCamera(nextCamera);
+      setCoordination(upgradeCoordination(project.coordination));
       setCalibrating(false);
       // a missing camera is reported in the Camera section; the show opens either way
       if (nextCamera.autoStart) void startCamera(nextCamera);
@@ -899,11 +925,13 @@ export function Studio() {
       timelineClips,
       soundPaths,
       camera,
+      coordination,
       selectedClipId,
       activePathId,
     }),
     [
       camera,
+      coordination,
       selectedClipId,
       activePathId,
       projectId,
@@ -3208,6 +3236,24 @@ export function Studio() {
                     sounds={sounds}
                     room={room}
                     onClips={setTimelineClips}
+                  />
+                </div>
+              </div>
+            )}
+            {view === "coordination" && !fullscreen && (
+              <div className="absolute inset-0 z-30 min-w-0 overflow-y-auto bg-background p-4 lg:p-6">
+                <div className="mx-auto w-full max-w-[72rem]">
+                  <CoordinationScreen
+                    setup={coordination}
+                    onSetup={(patch) => setCoordination((prev) => ({ ...prev, ...patch }))}
+                    surfaces={surfaces}
+                    run={coordinationRun}
+                    cameraOn={tracking.on}
+                    cameraCalibrated={!!camera.corners}
+                    onCalibrate={() => {
+                      setView("stage");
+                      setCalibrating(true);
+                    }}
                   />
                 </div>
               </div>

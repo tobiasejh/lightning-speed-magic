@@ -348,6 +348,44 @@ export const upgradeCamera = (camera?: Partial<CameraConfig> | undefined): Camer
   };
 };
 
+/**
+ * Where the coordination program measures on the wall: a surface laid exactly over a
+ * rectangle of known size. Setup only, never anything about the customer.
+ */
+export type CoordinationSetup = {
+  /** the surface that covers the measured wall area */
+  wallSurfaceId: string | null;
+  /** width of the wall area in cm */
+  widthCm: number;
+  /** height of the wall area in cm */
+  heightCm: number;
+  /** distance from the floor to the bottom edge of the wall area in cm */
+  bottomAboveFloorCm: number;
+};
+
+export const defaultCoordination = (): CoordinationSetup => ({
+  wallSurfaceId: null,
+  widthCm: 300,
+  heightCm: 200,
+  bottomAboveFloorCm: 0,
+});
+
+const clampCm = (value: unknown, min: number, max: number, fallback: number) =>
+  typeof value === "number" && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+
+/** Fill in what shows saved before the coordination program existed lack. */
+export const upgradeCoordination = (
+  setup?: Partial<CoordinationSetup> | undefined,
+): CoordinationSetup => {
+  const defaults = defaultCoordination();
+  return {
+    wallSurfaceId: typeof setup?.wallSurfaceId === "string" ? setup.wallSurfaceId : null,
+    widthCm: clampCm(setup?.widthCm, 50, 1000, defaults.widthCm),
+    heightCm: clampCm(setup?.heightCm, 50, 1000, defaults.heightCm),
+    bottomAboveFloorCm: clampCm(setup?.bottomAboveFloorCm, 0, 300, defaults.bottomAboveFloorCm),
+  };
+};
+
 export type Project = {
   version?: number;
   id: string;
@@ -367,6 +405,7 @@ export type Project = {
   timelineClips?: TimelineClip[];
   soundPaths?: SoundPath[];
   camera?: CameraConfig;
+  coordination?: CoordinationSetup;
   /** which clip was selected in the timeline when the show was saved */
   selectedClipId?: string | null;
   activePathId?: string | null;

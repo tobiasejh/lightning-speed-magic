@@ -6,6 +6,7 @@ import {
   Monitor,
   Move,
   Smartphone,
+  Target,
   Volume2,
   Waves,
   ZoomIn,
@@ -22,7 +23,7 @@ import {
 } from "@/components/ui/select";
 import type { TestPattern } from "@/lib/types";
 
-export type StageView = "stage" | "room" | "editor" | "timeline" | "effects";
+export type StageView = "stage" | "room" | "editor" | "timeline" | "effects" | "coordination";
 
 type Props = {
   mapping: boolean;
@@ -62,7 +63,9 @@ export function MappingToolbar(p: Props) {
               ? "Arrange visual, audio and movement clips across the show."
               : p.view === "effects"
                 ? "Shape the reverb and choose how much of each sound is sent into it."
-                : "Drag the corner dots so each shape lines up with the real surface. Hold Shift to skip snapping."}
+                : p.view === "coordination"
+                  ? "Set up and run the coordination program for a customer."
+                  : "Drag the corner dots so each shape lines up with the real surface. Hold Shift to skip snapping."}
       </p>
       <Button
         size="sm"
@@ -103,6 +106,14 @@ export function MappingToolbar(p: Props) {
         onClick={() => p.onView("effects")}
       >
         <Waves className="size-4" /> Audio Effects
+      </Button>
+      <Button
+        size="sm"
+        variant={p.view === "coordination" ? "default" : "secondary"}
+        title="Set up and run the coordination program for a customer."
+        onClick={() => p.onView("coordination")}
+      >
+        <Target className="size-4" /> Coordination
       </Button>
       <Button
         size="sm"

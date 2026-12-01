@@ -161,6 +161,14 @@ export class MotionSensor {
     return true;
   }
 
+  /**
+   * The next analysed frame becomes the background. Used when the projection itself changes
+   * in a known place, so its light is not taken for someone moving.
+   */
+  rebase() {
+    this.grid.reset();
+  }
+
   stop() {
     this.stream?.getTracks().forEach((track) => track.stop());
     if (this.video) this.video.srcObject = null;

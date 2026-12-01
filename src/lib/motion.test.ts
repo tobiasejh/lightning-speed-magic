@@ -236,6 +236,22 @@ describe("MotionGrid", () => {
     expect(frames).toBeGreaterThan(25);
     expect(frames).toBeLessThan(500);
   });
+
+  it("takes the next frame as the background after a reset, such as a new projected field", () => {
+    const grid = new MotionGrid();
+    grid.update(frame(), 0.5);
+    const field = paint(frame(), 10, 10, 6, 6, 200);
+    grid.update(field, 0.5);
+    expect(lit(grid)).toBe(36);
+    grid.reset();
+    grid.update(field, 0.5);
+    expect(lit(grid)).toBe(0);
+    grid.update(field, 0.5);
+    expect(lit(grid)).toBe(0);
+    // a hand in the field after that is movement again
+    grid.update(paint(field, 12, 12, 2, 2, 20), 0.5);
+    expect(lit(grid)).toBe(4);
+  });
 });
 
 describe("resolveCamera", () => {
