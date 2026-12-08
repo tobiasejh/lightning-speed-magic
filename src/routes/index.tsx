@@ -28,6 +28,7 @@ import {
   Spline,
   Trash2,
   Upload,
+  Gauge,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -50,6 +51,7 @@ import { ProjectsMenu } from "@/components/project/ProjectsMenu";
 import { RoomView } from "@/components/audio/RoomView";
 import { AudioEffectsPanel } from "@/components/audio/AudioEffectsPanel";
 import { ShowPanel } from "@/components/timeline/ShowPanel";
+import { AudioEngineStatus } from "@/components/audio/AudioEngineStatus";
 import { SoundPanel } from "@/components/audio/SoundPanel";
 import { SurfaceLayer } from "@/components/stage/SurfaceLayer";
 import { Button } from "@/components/ui/button";
@@ -661,6 +663,9 @@ export function Studio() {
     }
     return engineRef.current;
   }, []);
+
+  const audioStats = useCallback(() => engineRef.current?.stats() ?? null, []);
+  const resetAudioStats = useCallback(() => engineRef.current?.resetStats(), []);
 
   const levels = useCallback<AudioLevelProvider>((src) => {
     if (src === "mic") return micRef.current?.levels ?? silentLevels;
@@ -2792,6 +2797,9 @@ export function Studio() {
                     .catch(() => undefined);
                 }}
               />
+              <CollapsibleSection title="Audio engine" icon={Gauge} className="mt-4">
+                <AudioEngineStatus getStats={audioStats} onReset={resetAudioStats} />
+              </CollapsibleSection>
               <CollapsibleSection
                 title="Movement paths"
                 icon={Spline}

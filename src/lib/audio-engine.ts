@@ -1,4 +1,5 @@
 import { LEVEL_SAMPLE_MS, bandLevels, silentLevels, type AudioLevels } from "./audio";
+import { DropoutDetector, type AudioStats } from "./audio-monitor";
 import { insertLimiter } from "./limiter";
 import { ReverbBus } from "./reverb";
 import { shCoefficients } from "./sh";
@@ -59,6 +60,10 @@ export class SpatialEngine {
   private decoderKey = "";
   private room: RoomConfig;
   maxChannels: number;
+  /** null until the limiter worklet has loaded (or for good, when the browser cannot) */
+  private limiter: AudioWorkletNode | null = null;
+  private dropouts = new DropoutDetector();
+  private monitor: ReturnType<typeof setInterval>;
 
   constructor(room: RoomConfig, reverb: ReverbConfig = defaultReverb(), reverbNeeded = false) {
     const Ctx =
@@ -82,8 +87,60 @@ export class SpatialEngine {
     this.master.connect(this.ctx.destination);
     // Several sources plus reverb can add up past full scale, and the sound card clips
     // that hard, which is heard as crackle. The limiter takes over as soon as it loads.
-    void insertLimiter(this.ctx, this.master, this.ctx.destination);
+    void insertLimiter(this.ctx, this.master, this.ctx.destination).then((limiter) => {
+      this.limiter = limiter;
+    });
     this.applyRoom(room, true);
+    // a few readings a second on the page; nothing here runs on the audio thread
+    this.monitor = setInterval(() => this.checkDropouts(), 250);
+  }
+
+  private checkDropouts() {
+    if (this.ctx.state !== "running") {
+      this.dropouts.restartClock();
+      return;
+    }
+    const lost = this.dropouts.push(
+      this.ctx.getOutputTimestamp() as {
+        contextTime: number;
+        performanceTime: number;
+      },
+    );
+    if (lost > 0)
+      console.warn(
+        `[audio] dropout: ${lost.toFixed(1)} ms of sound lost ` +
+          `(${this.dropouts.dropouts} so far, buffer ${(this.ctx.baseLatency * 1000).toFixed(0)} ms)`,
+      );
+  }
+
+  /** How the audio engine is doing, for the settings. Cheap: safe to call a few times a second. */
+  stats(): AudioStats {
+    const rate = this.ctx.sampleRate;
+    const bufferMs = this.ctx.baseLatency * 1000;
+    let nodes = 4 + (this.limiter ? 1 : 0) + this.decoderNodes.length + this.reverb.nodeCount;
+    for (const s of this.sources.values()) {
+      nodes += 5 + s.encoder.length + (s.ambiRot?.length ?? 0);
+      if (s.ambiW) nodes++;
+      if (s.splitter) nodes++;
+      if (s.el) nodes++; // the media element source
+      if (s.bufSrc) nodes++;
+    }
+    return {
+      state: this.ctx.state,
+      sampleRate: rate,
+      bufferMs,
+      bufferSamples: Math.round((bufferMs / 1000) * rate),
+      outputLatencyMs: (this.ctx.outputLatency || 0) * 1000,
+      dropouts: this.dropouts.dropouts,
+      lostMs: this.dropouts.lostMs,
+      sinceLastMs: this.dropouts.lastAt ? performance.now() - this.dropouts.lastAt : null,
+      nodes,
+    };
+  }
+
+  /** Zero the dropout counter, e.g. before a test run. */
+  resetStats() {
+    this.dropouts.reset();
   }
 
   /** Levels are analysed when asked for, so a source nothing reacts to costs no analysis. */
@@ -129,6 +186,8 @@ export class SpatialEngine {
     const c = this.ctx as unknown as { setSinkId?: (id: string) => Promise<void> };
     if (c.setSinkId) {
       await c.setSinkId(deviceId);
+      // a new device has its own clock
+      this.dropouts.restartClock();
       this.maxChannels = this.ctx.destination.maxChannelCount || 2;
       this.decoderKey = "";
       this.applyRoom(this.room, true);
@@ -608,6 +667,7 @@ export class SpatialEngine {
   }
 
   destroy() {
+    clearInterval(this.monitor);
     for (const id of [...this.sources.keys()]) this.removeSound(id);
     this.reverb.destroy();
     void this.ctx.close();
