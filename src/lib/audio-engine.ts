@@ -23,6 +23,9 @@ const CH = 16; // 3rd order ACN channel count
 
 const orderOf = (acn: number) => Math.floor(Math.sqrt(acn));
 
+/** crossfade between an old and a new speaker decoder, seconds */
+const DECODER_FADE = 0.05;
+
 type SourceGraph = {
   item: SoundItem;
   el: HTMLAudioElement | null;
@@ -63,6 +66,10 @@ export class SpatialEngine {
   private masterSampledAt = 0;
   private sources = new Map<string, SourceGraph>();
   private decoderNodes: AudioNode[] = [];
+  /** the current decoder's output: faded in when built, out when replaced */
+  private decoderOut: GainNode | null = null;
+  /** replaced decoders still fading out */
+  private retiringDecoders = new Map<ReturnType<typeof setTimeout>, AudioNode[]>();
   private decoderKey = "";
   private room: RoomConfig;
   maxChannels: number;
@@ -134,6 +141,7 @@ export class SpatialEngine {
     const rate = this.ctx.sampleRate;
     const bufferMs = this.ctx.baseLatency * 1000;
     let nodes = 4 + (this.limiter ? 1 : 0) + this.decoderNodes.length + this.reverb.nodeCount;
+    for (const retiring of this.retiringDecoders.values()) nodes += retiring.length;
     for (const s of this.sources.values()) {
       nodes += 5 + s.encoder.length + (s.ambiRot?.length ?? 0);
       if (s.ambiW) nodes++;
@@ -220,12 +228,12 @@ export class SpatialEngine {
     if (force) this.master.gain.value = room.masterGain;
     else this.master.gain.setTargetAtTime(room.masterGain, this.ctx.currentTime, 0.02);
     if (prev.order !== room.order) this.reverb.setOrder(room.order);
+    // only what the decoder is built from: renaming a speaker or resizing the room must not
+    // rebuild hundreds of nodes while the sound plays
     const key = JSON.stringify([
       room.outputMode,
-      room.speakers,
+      room.speakers.map((sp) => [sp.position, sp.channel]),
       room.order,
-      room.width,
-      room.length,
     ]);
     if (force || key !== this.decoderKey) {
       this.decoderKey = key;
@@ -262,9 +270,35 @@ export class SpatialEngine {
     g.send.gain.setTargetAtTime(next, this.ctx.currentTime + 0.02, 0.03);
   }
 
+  /**
+   * Builds the new decoder next to the old one and crossfades. Taking the old one apart
+   * first left a gap in the sound, heard as a dropout.
+   */
   private buildDecoder() {
-    for (const n of this.decoderNodes) n.disconnect();
-    this.decoderNodes = [];
+    const old = this.decoderNodes;
+    const oldOut = this.decoderOut;
+    const now = this.ctx.currentTime;
+    const out = this.ctx.createGain();
+    if (oldOut) {
+      out.gain.setValueAtTime(0, now);
+      out.gain.linearRampToValueAtTime(1, now + DECODER_FADE);
+      // it may still be fading in from a rebuild a moment ago
+      const from = oldOut.gain.value;
+      oldOut.gain.cancelScheduledValues(now);
+      oldOut.gain.setValueAtTime(from, now);
+      oldOut.gain.linearRampToValueAtTime(0, now + DECODER_FADE);
+      const timer = setTimeout(
+        () => {
+          this.retiringDecoders.delete(timer);
+          for (const n of old) n.disconnect();
+        },
+        DECODER_FADE * 1000 + 100,
+      );
+      this.retiringDecoders.set(timer, old);
+    }
+    out.connect(this.master);
+    this.decoderOut = out;
+    this.decoderNodes = [out];
     const { outputMode, speakers, order } = this.room;
     const spk: Speaker[] =
       outputMode === "headphones"
@@ -289,14 +323,17 @@ export class SpatialEngine {
       const wanted = Math.max(n, ...speakers.map((sp, k) => (sp.channel ?? k) + 1));
       const outCh = Math.max(1, Math.min(wanted, this.maxChannels));
       merger = this.ctx.createChannelMerger(outCh);
+      // Only touch the output layout when it really changes: the browser may reopen the
+      // sound card to apply it, which is a gap in the sound.
+      const dest = this.ctx.destination;
       try {
-        this.ctx.destination.channelCount = outCh;
-        this.ctx.destination.channelCountMode = "explicit";
-        this.ctx.destination.channelInterpretation = "discrete";
+        if (dest.channelCount !== outCh) dest.channelCount = outCh;
+        if (dest.channelCountMode !== "explicit") dest.channelCountMode = "explicit";
+        if (dest.channelInterpretation !== "discrete") dest.channelInterpretation = "discrete";
       } catch {
         /* device refuses */
       }
-      merger.connect(this.master);
+      merger.connect(out);
       this.decoderNodes.push(merger);
     }
     spk.forEach((sp, k) => {
@@ -325,7 +362,7 @@ export class SpatialEngine {
         p.positionY.value = sp.position.z;
         p.positionZ.value = sp.position.y;
         sum.connect(p);
-        p.connect(this.master);
+        p.connect(out);
         this.decoderNodes.push(p);
       } else if (merger) {
         sum.connect(merger, 0, (sp.channel ?? k) % merger.numberOfInputs); // fold extra speakers down
@@ -685,6 +722,11 @@ export class SpatialEngine {
 
   destroy() {
     clearInterval(this.monitor);
+    for (const [timer, nodes] of this.retiringDecoders) {
+      clearTimeout(timer);
+      for (const n of nodes) n.disconnect();
+    }
+    this.retiringDecoders.clear();
     for (const id of [...this.sources.keys()]) this.removeSound(id);
     this.reverb.destroy();
     void this.ctx.close();
