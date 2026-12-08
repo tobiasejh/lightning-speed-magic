@@ -71,6 +71,8 @@ export class SpatialEngine {
   /** replaced decoders still fading out */
   private retiringDecoders = new Map<ReturnType<typeof setTimeout>, AudioNode[]>();
   private decoderKey = "";
+  /** the last target sent to each per-source parameter, so unchanged ones are skipped */
+  private targets = new WeakMap<AudioParam, number>();
   private room: RoomConfig;
   maxChannels: number;
   /** null until the limiter worklet has loaded (or for good, when the browser cannot) */
@@ -576,9 +578,12 @@ export class SpatialEngine {
     else if (!item.playing && wasPlaying) this.pauseSound(item.id);
   }
 
+  /** Called every frame for each moving sound while the timeline plays. */
   setPosition(id: string, position: Vec3) {
     const g = this.sources.get(id);
     if (!g) return;
+    const at = g.item.position;
+    if (at.x === position.x && at.y === position.y && at.z === position.z) return;
     g.item = { ...g.item, position };
     this.updateSource(g);
   }
@@ -586,6 +591,19 @@ export class SpatialEngine {
   private anySolo() {
     for (const s of this.sources.values()) if (s.item.solo) return true;
     return false;
+  }
+
+  /**
+   * Glide a parameter to a new value, unless that is already where it is heading. Every
+   * call adds an automation event the audio thread has to work through, and moving sounds
+   * update every frame: most of their 19 values (e.g. the channels above the room's order)
+   * do not change from one frame to the next.
+   */
+  private glide(param: AudioParam, value: number, at: number) {
+    const last = this.targets.get(param);
+    if (last !== undefined && Math.abs(last - value) < 1e-6) return;
+    this.targets.set(param, value);
+    param.setTargetAtTime(value, at, 0.03);
   }
 
   updateSource(g: SourceGraph) {
@@ -608,12 +626,12 @@ export class SpatialEngine {
     const metres = Math.hypot(rel.x, rel.y, rel.z);
     const dist = 1 / Math.max(1, metres);
     const t = this.ctx.currentTime + 0.03;
-    g.lowpass.frequency.setTargetAtTime(Math.max(800, 18000 / (1 + metres * 0.35)), t, 0.03);
-    g.input.gain.setTargetAtTime(vol, t, 0.03);
-    g.distance.gain.setTargetAtTime(dist, t, 0.03);
+    this.glide(g.lowpass.frequency, Math.max(800, 18000 / (1 + metres * 0.35)), t);
+    this.glide(g.input.gain, vol, t);
+    this.glide(g.distance.gain, dist, t);
     const coef = shCoefficients(rel);
     g.encoder.forEach((e, i) => {
-      e.gain.setTargetAtTime(orderOf(i) > order ? 0 : coef[i]!, t, 0.03);
+      this.glide(e.gain, orderOf(i) > order ? 0 : coef[i]!, t);
     });
   }
 
