@@ -93,6 +93,13 @@ export class ReverbBus {
     this.apply(cfg, true);
   }
 
+  /** Audio nodes this bus runs right now, fading-out networks included. */
+  get nodeCount() {
+    let n = 6 + (this.current?.nodes.length ?? 0);
+    for (const network of this.retiring.values()) n += network.nodes.length;
+    return n;
+  }
+
   setOrder(order: number) {
     this.order = order;
     this.apply(this.cfg);

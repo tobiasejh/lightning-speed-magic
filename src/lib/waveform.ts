@@ -23,15 +23,12 @@ export function waveformOf(buffer: AudioBuffer, buckets = BUCKETS): Waveform {
 /** Decodes a file once and reduces it to a small peak list (0..1). */
 export async function decodeWaveform(blob: Blob, buckets = BUCKETS): Promise<Waveform | null> {
   try {
-    const Ctx =
-      typeof window === "undefined"
-        ? undefined
-        : (window.AudioContext ??
-          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext);
-    if (!Ctx) return null;
-    const ctx = new Ctx();
+    if (typeof OfflineAudioContext === "undefined") return null;
+    // An offline context only decodes: unlike a normal AudioContext it never opens a stream
+    // on the sound card, which could disturb the show's own audio while files load.
+    // 48 kHz is what the live context runs at, so the peaks come out the same as before.
+    const ctx = new OfflineAudioContext(1, 1, 48000);
     const buffer = await ctx.decodeAudioData(await blob.arrayBuffer());
-    void ctx.close();
     return waveformOf(buffer, buckets);
   } catch {
     return null;
