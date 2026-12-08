@@ -79,10 +79,54 @@ export class DropoutDetector {
   }
 }
 
+/** Buffer sizes offered in the settings, in samples, as in a DAW. */
+export const BUFFER_SIZES = [128, 256, 512, 1024, 2048] as const;
+export type BufferSize = (typeof BUFFER_SIZES)[number];
+
+/**
+ * 512 asks for about 11 ms, which Windows rounds up to 20 ms: the same buffer the app
+ * ran with before this setting existed (latencyHint "playback").
+ */
+export const DEFAULT_BUFFER_SIZE: BufferSize = 512;
+
+const BUFFER_KEY = "prism.audio.bufferSize";
+
+/** The buffer size chosen on this computer. Not part of a show: it depends on the machine. */
+export function loadBufferSize(): BufferSize {
+  try {
+    const stored = Number(localStorage.getItem(BUFFER_KEY));
+    return (BUFFER_SIZES as readonly number[]).includes(stored)
+      ? (stored as BufferSize)
+      : DEFAULT_BUFFER_SIZE;
+  } catch {
+    return DEFAULT_BUFFER_SIZE;
+  }
+}
+
+export function saveBufferSize(size: BufferSize) {
+  try {
+    localStorage.setItem(BUFFER_KEY, String(size));
+  } catch {
+    /* storage unavailable: the choice lasts until the app closes */
+  }
+}
+
+/**
+ * The latency to ask the browser for, seconds. The sample rate is not known before the
+ * context exists, so this assumes 48 kHz. The browser rounds up to what the device allows
+ * (10 ms steps on Windows: 128 and 256 both get 10 ms), and the settings show what was
+ * really granted.
+ */
+export function latencyHintFor(size: BufferSize): number {
+  return size / 48000;
+}
+
 /** What the settings show about the running audio engine. */
 export type AudioStats = {
   state: AudioContextState;
   sampleRate: number;
+  /** the buffer size this engine was started with, samples */
+  requested: BufferSize;
   /** the buffer the browser really runs, ms and samples */
   bufferMs: number;
   bufferSamples: number;

@@ -158,6 +158,7 @@ import {
 } from "@/lib/warp";
 import { visuals } from "@/lib/visuals";
 import { decodeWaveform } from "@/lib/waveform";
+import { loadBufferSize } from "@/lib/audio-monitor";
 import innopixel_logo from "@/assets/innopixel_logo.png";
 import packageJson from "../../package.json";
 
@@ -658,6 +659,7 @@ export function Studio() {
         roomRef.current,
         reverbRef.current,
         reverbNeededRef.current,
+        loadBufferSize(),
       );
       setMaxChannels(engineRef.current.maxChannels);
     }
@@ -911,6 +913,19 @@ export function Studio() {
       );
     }
   }, []);
+
+  /**
+   * The buffer size is fixed when the audio engine starts, and a video's sound can only ever
+   * be routed into one engine. So a new size means opening the show again: save it, then
+   * load exactly what was saved.
+   */
+  const restartAudio = useCallback(async () => {
+    const p = buildProject();
+    await persist(p);
+    const res = await loadProject(p.id);
+    // if saving failed, do not throw away unsaved work by loading an older copy
+    if (res && res.project.updatedAt === p.updatedAt) await applyProject(res.project, res.blobs);
+  }, [applyProject, buildProject, persist]);
 
   const openProject = async (id: string) => {
     const res = await loadProject(id);
@@ -2798,7 +2813,12 @@ export function Studio() {
                 }}
               />
               <CollapsibleSection title="Audio engine" icon={Gauge} className="mt-4">
-                <AudioEngineStatus getStats={audioStats} onReset={resetAudioStats} />
+                <AudioEngineStatus
+                  getStats={audioStats}
+                  onReset={resetAudioStats}
+                  onRestart={restartAudio}
+                  busy={showPlaying}
+                />
               </CollapsibleSection>
               <CollapsibleSection
                 title="Movement paths"

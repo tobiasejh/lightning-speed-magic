@@ -1,5 +1,11 @@
 import { LEVEL_SAMPLE_MS, bandLevels, silentLevels, type AudioLevels } from "./audio";
-import { DropoutDetector, type AudioStats } from "./audio-monitor";
+import {
+  DEFAULT_BUFFER_SIZE,
+  DropoutDetector,
+  latencyHintFor,
+  type AudioStats,
+  type BufferSize,
+} from "./audio-monitor";
 import { insertLimiter } from "./limiter";
 import { ReverbBus } from "./reverb";
 import { shCoefficients } from "./sh";
@@ -64,14 +70,24 @@ export class SpatialEngine {
   private limiter: AudioWorkletNode | null = null;
   private dropouts = new DropoutDetector();
   private monitor: ReturnType<typeof setInterval>;
+  /** the buffer size this engine was started with; changing it means a new engine */
+  readonly bufferSize: BufferSize;
 
-  constructor(room: RoomConfig, reverb: ReverbConfig = defaultReverb(), reverbNeeded = false) {
+  constructor(
+    room: RoomConfig,
+    reverb: ReverbConfig = defaultReverb(),
+    reverbNeeded = false,
+    bufferSize: BufferSize = DEFAULT_BUFFER_SIZE,
+  ) {
     const Ctx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    // Larger audio buffers mean far fewer wake-ups of the audio thread. A show has no live
-    // instrument to keep up with, so the extra few tens of milliseconds cost nothing.
-    this.ctx = new Ctx({ latencyHint: "playback" });
+    // The buffer size works like a DAW's: a bigger buffer gives the audio thread more time
+    // to get through a heavy moment (many sources, long reverb) before the sound card runs
+    // dry, at the cost of the sound starting a little later. A show has no live instrument
+    // to keep up with, so a few tens of milliseconds cost little.
+    this.bufferSize = bufferSize;
+    this.ctx = new Ctx({ latencyHint: latencyHintFor(bufferSize) });
     this.room = room;
     this.maxChannels = this.ctx.destination.maxChannelCount || 2;
     this.field = this.ctx.createChannelMerger(CH);
@@ -128,6 +144,7 @@ export class SpatialEngine {
     return {
       state: this.ctx.state,
       sampleRate: rate,
+      requested: this.bufferSize,
       bufferMs,
       bufferSamples: Math.round((bufferMs / 1000) * rate),
       outputLatencyMs: (this.ctx.outputLatency || 0) * 1000,
