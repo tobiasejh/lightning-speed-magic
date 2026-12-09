@@ -191,7 +191,7 @@ RunState "1" *-- "1" Tally
 ### Layered Architecture
 
 1. Domænelogik: `coordination.ts` (fælles regler, kundeprofil, koordination), `squat.ts`, `sound-test.ts`, `programs.ts`. Rene funktioner med vitest.
-2. Kamera-tilpasning: `coordination-camera.ts` (uændret).
+2. Kamera-tilpasning: `coordination-camera.ts` (kun `buildAreaMask` eksporteret, opgave 13.4) og `pointing.ts` (opgave 12).
 3. Lyd: `coordination-sounds.ts`.
 4. Styring: `useCoordinationRun.ts`.
 5. Visning for PO: `CoordinationScreen.tsx`, `ProgramBar.tsx`, `PersonSettings.tsx`, `ProgramSettings.tsx`, `parts.tsx` (fælles små komponenter), `format.ts`, `WallDiagram.tsx`, `CameraFieldView.tsx` (synkroniseret efter generering, se opgave 10).
@@ -409,6 +409,19 @@ Tilføjet 9. december 2026 efter ønske fra kravstilleren (analysen, "Tilføjels
 8. **Sync efter generering**: `pointAreas(setup, directions)` og `validatePointing(setup, directions)` tager ikke `dualTask`. Tallets felt trækkes fra i `buildPointMasks`, så tegningerne viser hele området. Konstanten `MIN_AREA_CM = 10` er tilføjet for "et område under 10 cm udelades". PO's knapper er små og står under "If the camera misses it". Piletasterne virker stadig. 142 tests grønne.
 9. Completion: tests for `pointAreas` (størrelse og spejling, op-området udelades ved lav væg, tallets felt holdes fri), `readPointFrame` (svar efter hold, ingen svar ved bevægelse i flere områder, ignorerer de første 150 ms, glemmer en kandidat efter en pause), `tickSound` med tidsgrænsen og `validateSound` med kamera. Manuel afprøvning i lokalet (opgave 9) afgør konstanterne.
 
+### 13. Rettelser efter `/spdd-code-review` (9. december 2026)
+
+Fra reviewet `spdd/review/GGQPA-XXX-202612092127-[Review]-squat-sound-test-customer-setup.md`.
+
+1. **Kundens størrelse ændret, mens figuren er oppe** (bekræftet fejl, bryder K1 og L2): `startNow` lægger den aktuelle placering (`handCm`, `footCm`, `shoulderCm`) ind i kørslen og bygger pegeområderne igen, før `confirmPosition`. Start er ikke mulig, så længe `problems` ikke er tom, heller ikke mens figuren er oppe, og problemerne vises på skærmen i den fase.
+2. **Lydstyrke**: lydtestens støjstød bruger `VOLUME`, som opgave 5 siger (koden brugte det dobbelte). Kunder med hjernerystelse kan være lydfølsomme. Lydstyrken skrues op i Windows.
+3. **"Test the speakers"** er låst under en kørsel. Knapperne viser de valgte retninger (opgave 7.4 rettes til det).
+4. **`coordination-camera.ts`**: Safeguard 3 og Structure tillader nu én ændring: `buildWallMask` er eksporteret som `buildAreaMask` til pegeområderne (opgave 12).
+5. **Polymorphism i skærmen** (Norm 2): hjælpeteksten i Run kommer fra `ProgramRules.runHint` i stedet for en `if` på programmet. `ProgramRules.hint` (teksten under programvalget) og `PROGRAM_ORDER` (rækkefølgen på skærmen) tilføjes til opgave 4.
+6. Forældede kommentarer fra før opgave 12 rettes, og grenen uden kamera i `start` fjernes, fordi alle programmer nu kræver kameraet.
+7. Teksten ved højttalertesten nævner igen hovedtelefoner.
+8. **Ikke rettet, bevidst**: `validateSound` tager ikke `placement`, fordi hooket giver den opsætning, der allerede har kundens figur. Pegeområderne har ingen navne på kamerabilledet, fordi SVG'en er strakt (`preserveAspectRatio="none"`), og tekst ville blive forvrænget. Tegningen i Settings har navnene. En arm, der tages ned efter et svar, kan muligvis tælle som svar på næste lyd. Det afgøres ved afprøvningen i lokalet (opgave 9).
+
 ## Norms
 
 1. Som i det tidligere canvas: TypeScript strict, ingen `any`, engelsk UI-tekst, korte JSDoc-kommentarer, der forklarer hvorfor.
@@ -430,7 +443,7 @@ Tilføjet 9. december 2026 efter ønske fra kravstilleren (analysen, "Tilføjels
    - Showets `personWidthCm`/`personHeightCm` ændres kun fra "Width" og "Save as standard" i afsnittet "Person" i Setup, aldrig af sig selv, når kundens højde ændres.
 3. **Integration**
    - Koordinationsprogrammet med standardværdier opfører sig som før. De eksisterende tests består uden ændrede forventninger (K4).
-   - `CoordinationFrame`, `SyncMessage`, `CoordinationOverlay`, `coordination-camera.ts`, `SpatialEngine` og tidslinjen ændres ikke.
+   - `CoordinationFrame`, `SyncMessage`, `CoordinationOverlay`, `SpatialEngine` og tidslinjen ændres ikke. `coordination-camera.ts` ændres kun ved, at `buildWallMask` eksporteres som `buildAreaMask` (opgave 12 og 13.4).
    - Gamle shows åbner uændret. `upgradeCoordination` ændres ikke.
 4. **Sikkerhed og privatliv**: `grep -rn "supabase\|fetch(" src/lib/coordination* src/lib/squat* src/lib/sound-test* src/lib/programs* src/components/coordination` skal være tomt. Start er blokeret, mens remote er forbundet.
 5. **Standardværdier, som klinikken skal bekræfte**
