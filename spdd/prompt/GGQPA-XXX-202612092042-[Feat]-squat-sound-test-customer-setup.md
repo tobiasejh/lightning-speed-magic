@@ -17,7 +17,7 @@ Udvid koordinationsprogrammet i Prism med to nye programmer og en hurtig opsætn
 **Valgt i canvasset ud fra analysen, skal bekræftes af Annika** (analysen `GGQPA-XXX-202612092039-[Analysis]-squat-sound-test-customer-setup.md`, Åbne punkter):
 
 - "Det blå felt" er hånd-feltets farve (cyan, `#22d3ee`).
-- Squat-feltet står som standard 30 cm fra midten, skiftevis venstre og højre (første til venstre), med midten 20 cm over gulvet. 0 cm er mellem fødderne. Feltet bliver, til det rammes, og PO kan springe over. Standard 10 gentagelser og 3 s til at rejse sig.
+- Squat-feltet står som standard 30 cm fra midten, skiftevis venstre og højre (første til venstre), med midten 20 cm over gulvet. 0 cm er mellem fødderne. Feltet bliver, til det rammes, og PO kan springe over. Standard 10 gentagelser og 3 s til at rejse sig. PO kan vælge, at felterne også kommer i skulderhøjde, blandet tilfældigt med felterne ved fødderne (opgave 11, standard: kun ved fødderne).
 - Lydtesten afspiller stereo (to højttalere eller hovedtelefoner) på computerens standardudgang. PO vælger venstre/højre eller venstre/midt/højre. PO registrerer, hvor kunden peger. Ingen lyd ved rigtigt og forkert. Standard 10 lyde og 1,5 s pause efter svar.
 - Kundens højde gemmes ikke. Showets personfigur bliver "standardperson". Højden styrer figurens højde (bredden skaleres med) og håndbåndet. Fodbåndet og squat-feltet følger ikke højden.
 
@@ -354,6 +354,29 @@ Skrevet tilbage i canvas efter koden (`/spdd-sync`). Afvigelserne er små, og in
    - "New customer" i panellet er låst under en kørsel (også mens figuren er oppe), så et klik ikke afbryder en kunde ved en fejl.
 5. **Opgave 8**: `index.tsx` behøvede ingen ændring. Skærmen henter `run.runSetup` selv, og `setup` er stadig showets gemte opsætning, som standardpersonen redigeres i.
 6. **Verifikation**: 126 tests grønne (88 før), `tsc --noEmit` grønt, lint uden fejl i de ændrede filer, `vite build` grønt. Alle tre programmer er klikket igennem i en browser (headless Edge). Squat er kun afprøvet med unit-tests, fordi det kræver kamera. Safeguards 4 (netværk) og 5 (logning) er tjekket med grep: tomme.
+
+### 11. Update Squat - felter ved fødderne eller også i skulderhøjde
+
+Tilføjet 9. december 2026 efter ønske fra kravstilleren: PO skal kunne vælge, om felterne kun kommer ved fødderne, eller både ved fødderne og oppe i skulderhøjde, så øvelsen varierer.
+
+1. Responsibility: squat-programmet kan blande lave felter (ved fødderne) og høje felter (i skulderhøjde).
+2. Typer i `src/lib/coordination.ts`:
+   - `SquatLevel = "feet" | "shoulders"`, `SquatLevels = "feet" | "both"`.
+   - `SquatSettings.levels: SquatLevels` (standard `"feet"`, som før).
+   - `Field.level?: SquatLevel` (kun squat-felter).
+   - `CustomerProfile.shoulderCm: number | null` og `Placement.shoulderCm: number`. `shoulderFor(heightCm)` = 82 % af højden, rundet til nærmeste 5 cm (175 cm giver 145 cm). `null` følger højden.
+   - `Tally.levels: Record<SquatLevel, { hit: number; shown: number }>`.
+   - `RunState` får `squatLevels`, `shoulderCm` og `recentLevels`.
+   - `settleField(tally, field, hit)` tæller som `settle` og desuden pr. niveau, når feltet har et. `registerHit`, `skipField` og `tick` bruger den.
+3. `src/lib/squat.ts`:
+   - `SHOULDER_LIMITS_CM = { min: 80, max: 200, step: 5 }` (slideren).
+   - `nextLevel(levels, recent, rng)`: `"feet"` giver altid `"feet"`. Ved `"both"` tilfældigt, men højst to ens i træk (`MAX_SAME_LIMB_IN_ROW`).
+   - `tickSquat`: hvert nyt felt får et niveau. Højden er `squatHeightCm` for `"feet"` og `shoulderCm` for `"shoulders"`. Side og afstand fra midten er de samme.
+   - `validateSquat`: ved `"both"` desuden `"The wall area does not reach up to shoulder height (${cm} cm)."`, når feltets øverste kant er over vægområdet.
+   - `squatExamples`: ved `"both"` også felterne i skulderhøjde.
+   - `formatSquatResult`: ved `"both"` `"Squats reached 8/10 (Feet 5/6 · Shoulders 3/4)"`. Ved `"feet"` som før.
+4. Skærmen: i Settings for Squat en `Choice` "Fields" med "By the feet" og "Feet and shoulders". Ved det sidste vises "Shoulder height" (slider med "Reset" til kundens højde, som hånd- og fodbåndet). Ellers ingen ændring.
+5. Completion: tests for `shoulderFor`, `nextLevel`, at begge niveauer kommer og tælles hver for sig, valideringen i skulderhøjde og resultatteksten. Med `"feet"` er alle eksisterende squat-tests uændrede.
 
 ## Norms
 
