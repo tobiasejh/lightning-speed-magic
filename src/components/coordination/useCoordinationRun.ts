@@ -278,6 +278,26 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     [finish, post],
   );
 
+  /** The cells of the pointing areas around the figure as it is now; none for other programs. */
+  const buildPointing = useCallback(() => {
+    const { camera: cam, outputs: outs, surfaces: list } = latest.current;
+    const wallSetup = runSetupRef.current;
+    const settingsNow = settingsRef.current;
+    const wallSurface = list.find((surface) => surface.id === wallSetup.wallSurfaceId);
+    pointMasksRef.current =
+      PROGRAMS[settingsNow.program].pointing && wallSurface
+        ? buildPointMasks(
+            cam,
+            outs,
+            wallSetup,
+            wallSurface.corners,
+            directionsOf(settingsNow.sound.directions),
+            settingsNow.dualTask,
+          )
+        : null;
+    pointRef.current = null;
+  }, []);
+
   const beginRun = useCallback(() => {
     pendingStart.current = false;
     setStarting(false);
@@ -293,18 +313,7 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     personRef.current = personMask ? watchPerson(personMask, now) : null;
     latest.current.tracking.rebase();
     const settingsNow = settingsRef.current;
-    pointMasksRef.current =
-      PROGRAMS[settingsNow.program].pointing && wallSurface
-        ? buildPointMasks(
-            cam,
-            outs,
-            wallSetup,
-            wallSurface.corners,
-            directionsOf(settingsNow.sound.directions),
-            settingsNow.dualTask,
-          )
-        : null;
-    pointRef.current = null;
+    buildPointing();
     apply(
       PROGRAMS[settingsNow.program].create(settingsNow, placementRef.current, now, Math.random),
     );
@@ -370,7 +379,7 @@ export function useCoordinationRun(args: Args): CoordinationRun {
       ch.addEventListener("message", onHello);
       t.unlisten = () => ch.removeEventListener("message", onHello);
     }
-  }, [apply]);
+  }, [apply, buildPointing]);
 
   const start = useCallback(async () => {
     if (running || pendingStart.current || problems.length) return;
@@ -378,8 +387,7 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     if (!sounds.current) sounds.current = new CueSounds();
     sounds.current.unlock();
     latest.current.onBeforeStart();
-    // the sound test does not need the camera: it is only used for the figure when it is on
-    if (latest.current.tracking.stream || !rules.needsCamera) {
+    if (latest.current.tracking.stream) {
       beginRun();
       return;
     }
@@ -388,7 +396,7 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     setStarting(true);
     setNotice(null);
     await latest.current.tracking.start();
-  }, [running, problems, beginRun, rules]);
+  }, [running, problems, beginRun]);
 
   useEffect(() => {
     if (!pendingStart.current) return;
@@ -417,13 +425,32 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     if (current && current.phase !== "finished") apply(stopRun(current));
   }, [apply]);
 
+  const problemsRef = useRef(problems);
+  problemsRef.current = problems;
+
+  /**
+   * Starts the run. The customer's size may have changed while the figure was up, so the run
+   * takes the heights and pointing areas for the figure as it is now.
+   */
   const startNow = useCallback(() => {
     const current = stateRef.current;
-    if (current?.phase !== "positioning") return;
+    if (current?.phase !== "positioning" || problemsRef.current.length) return;
+    const placementNow = placementRef.current;
     personRef.current = null;
+    buildPointing();
     latest.current.tracking.rebase();
-    apply(confirmPosition(current, performance.now()));
-  }, [apply]);
+    apply(
+      confirmPosition(
+        {
+          ...current,
+          handCm: placementNow.handCm,
+          footCm: placementNow.footCm,
+          shoulderCm: placementNow.shoulderCm,
+        },
+        performance.now(),
+      ),
+    );
+  }, [apply, buildPointing]);
 
   const skip = useCallback(() => {
     const current = stateRef.current;

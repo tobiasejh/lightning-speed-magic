@@ -107,7 +107,7 @@ export class CueSounds {
       const length = BURST_MS / 1000;
       // a quick rise and fall, so each burst is a clear knock without a click
       gain.gain.setValueAtTime(0.0001, at);
-      gain.gain.exponentialRampToValueAtTime(VOLUME * 2, at + 0.005);
+      gain.gain.exponentialRampToValueAtTime(VOLUME, at + 0.005);
       gain.gain.exponentialRampToValueAtTime(0.001, at + length);
       source.connect(gain).connect(filter);
       source.start(at);

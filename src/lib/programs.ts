@@ -47,6 +47,8 @@ export type ProgramRules = {
   label: string;
   /** one line for the PO about what the program tests */
   hint: string;
+  /** one line for the PO on the Run tab about what to do during the run */
+  runHint: string;
   /** the run needs the camera: without it nothing can be hit */
   needsCamera: boolean;
   /** the customer answers by pointing, which the camera sees in the pointing areas */
@@ -80,6 +82,7 @@ export type ProgramRules = {
 const reach: ProgramRules = {
   label: "Coordination",
   hint: "Fields out to the sides for hands and feet while the customer looks ahead",
+  runHint: "Watch that the customer keeps looking straight ahead.",
   needsCamera: true,
   pointing: false,
   areas: () => ({}),
@@ -101,6 +104,8 @@ const reach: ProgramRules = {
 const squat: ProgramRules = {
   label: "Squat",
   hint: "A field down by the feet to reach with the hands. Movement, not reaction time",
+  runHint:
+    "No time limit: the field stays until it is reached. Skip it if the customer cannot reach it.",
   needsCamera: true,
   pointing: false,
   areas: () => ({}),
@@ -117,6 +122,8 @@ const squat: ProgramRules = {
 const sound: ProgramRules = {
   label: "Sound direction",
   hint: "A sound from one side; the customer points to it and the camera sees the arm",
+  runHint:
+    "No need to touch the computer: the camera sees the arm. Nothing is said about right or wrong.",
   needsCamera: true,
   pointing: true,
   areas: (setup, settings) => pointAreas(setup, directionsOf(settings.sound.directions)),

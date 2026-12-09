@@ -14,9 +14,10 @@ import type { CameraConfig, CoordinationSetup, Surface } from "./types";
 
 /*
  * The sound test: a short sound from the left, the middle or the right, and the customer
- * points to where it came from. The camera cannot see where someone points, so the PO says
- * which way the customer pointed, and the program counts right and wrong per direction.
- * One sound at a time; the next only comes after the answer.
+ * points to where it came from. The camera sees the arm go out to the left, out to the right
+ * or up (see pointing.ts), and the program counts right and wrong per direction. The PO's
+ * buttons are there if the camera misses it. One sound at a time; the next only comes after
+ * the answer or the time limit.
  */
 
 // ----- Defaults the clinic still has to confirm -----
@@ -127,7 +128,8 @@ export const tickSound = (
 };
 
 /**
- * The PO says where the customer pointed. Only the first answer to a sound counts; the next
+ * Where the customer pointed, seen by the camera or pressed by the PO. Only the first answer
+ * to a sound counts; the next
  * sound follows after the pause. No sound for right or wrong: it would be a sound from a
  * direction too.
  */

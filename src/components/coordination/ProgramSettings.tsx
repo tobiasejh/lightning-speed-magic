@@ -409,7 +409,7 @@ function SoundSettings({ run, locked }: PanelProps) {
       </LabeledRow>
       <Row
         label="Test the speakers"
-        hint="Use two speakers to the left and right of the customer. The camera sees the arm: out to the left, out to the right, or up for the middle."
+        hint="Use two speakers to the left and right of the customer, or headphones. The camera sees the arm: out to the left, out to the right, or up for the middle."
       >
         <div className="flex gap-1">
           {directionsOf(sound.directions).map((direction) => (
@@ -417,6 +417,7 @@ function SoundSettings({ run, locked }: PanelProps) {
               key={direction}
               size="sm"
               variant="secondary"
+              disabled={locked}
               title={`Play the sound from the ${direction}`}
               onClick={() => run.testSound(direction)}
             >

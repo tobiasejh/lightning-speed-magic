@@ -223,7 +223,7 @@ export type Tally = {
   levels: Record<SquatLevel, { hit: number; shown: number }>;
 };
 
-/** A sound in the sound test, waiting for the PO to say where the customer pointed. */
+/** A sound in the sound test, waiting for the customer to point. */
 export type Cue = { id: number; direction: Direction; playedAt: number };
 
 export type RunState = {

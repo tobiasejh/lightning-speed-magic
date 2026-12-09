@@ -307,7 +307,11 @@ export function CoordinationScreen({
               <div className="flex flex-wrap items-center gap-3">
                 {positioning ? (
                   <>
-                    <Button title="Start the run: the program begins" onClick={run.startNow}>
+                    <Button
+                      title="Start the run: the program begins"
+                      disabled={problems.length > 0}
+                      onClick={run.startNow}
+                    >
                       <Play className="size-4" /> Start
                     </Button>
                     <Button variant="secondary" onClick={run.stop}>
@@ -380,7 +384,8 @@ export function CoordinationScreen({
                 </div>
               )}
 
-              {!locked && problems.length > 0 && (
+              {/* also while the figure is up: a new height may not fit the wall */}
+              {(!locked || positioning) && problems.length > 0 && (
                 <ul className="space-y-1 text-xs text-destructive">
                   {problems.map((problem) => (
                     <li key={problem} className="flex items-start gap-2">
@@ -405,13 +410,7 @@ export function CoordinationScreen({
               {running && !positioning && state && (
                 <p className="text-sm tabular-nums">{runRules.result(state)}</p>
               )}
-              <p className="text-xs text-muted-foreground">
-                {settings.program === "sound"
-                  ? "No need to touch the computer: the camera sees the arm. Nothing is said about right or wrong."
-                  : settings.program === "squat"
-                    ? "No time limit: the field stays until it is reached. Skip it if the customer cannot reach it."
-                    : "Watch that the customer keeps looking straight ahead."}
-              </p>
+              <p className="text-xs text-muted-foreground">{runRules.runHint}</p>
             </Section>
 
             {rules.needsCamera && (
