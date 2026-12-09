@@ -4,8 +4,8 @@ import { useMemo } from "react";
 import { CameraView } from "@/components/sensing/CameraView";
 import type { CameraTracking } from "@/components/sensing/useCameraTracking";
 import { Button } from "@/components/ui/button";
-import { FOOT_BAND_CM, HAND_BAND_CM, type Limb } from "@/lib/coordination";
-import { buildFieldMask, wallCmToCamera } from "@/lib/coordination-camera";
+import { FOOT_BAND_CM, HAND_BAND_CM, type Limb, type SideZone } from "@/lib/coordination";
+import { buildFieldMask, personBox, wallCmToCamera } from "@/lib/coordination-camera";
 import { GRID_H, GRID_W } from "@/lib/motion";
 import type { CameraConfig, CoordinationSetup, OutputScreen, Surface } from "@/lib/types";
 import type { Pt } from "@/lib/warp";
@@ -22,8 +22,14 @@ type Props = {
   wall: Surface | null;
   /** where hand and foot fields may appear */
   bands: Limb[];
+  /** where fields can reach sideways; the whole width when left out */
+  zones?: SideZone[];
   /** the field on the wall right now */
   field: Field | null;
+  /** the person figure is up: shows the box the camera watches for the customer */
+  person?: boolean;
+  /** the camera sees the customer in that box */
+  personInPlace?: boolean;
 };
 
 const points = (list: Pt[]) => list.map((p) => `${p.x},${p.y}`).join(" ");
@@ -32,7 +38,18 @@ const points = (list: Pt[]) => list.map((p) => `${p.x},${p.y}`).join(" ");
  * The live camera picture with the wall area, where fields may come, the current field and
  * the cells the camera listens to for it. Blue cells are movement, as in the Camera section.
  */
-export function CameraFieldView({ tracking, camera, outputs, setup, wall, bands, field }: Props) {
+export function CameraFieldView({
+  tracking,
+  camera,
+  outputs,
+  setup,
+  wall,
+  bands,
+  zones,
+  field,
+  person = false,
+  personInPlace = false,
+}: Props) {
   const toCamera = useMemo(
     () => (wall ? wallCmToCamera(camera, outputs, setup, wall.corners) : null),
     [camera, outputs, setup, wall],
@@ -56,8 +73,10 @@ export function CameraFieldView({ tracking, camera, outputs, setup, wall, bands,
   }
 
   const { bottomAboveFloorCm: bottom, widthCm: w, heightCm: h } = setup;
-  const rect = (lo: number, hi: number) =>
-    toCamera ? [toCamera(0, lo), toCamera(w, lo), toCamera(w, hi), toCamera(0, hi)] : [];
+  const rect = (lo: number, hi: number, left = 0, right = w) =>
+    toCamera
+      ? [toCamera(left, lo), toCamera(right, lo), toCamera(right, hi), toCamera(left, hi)]
+      : [];
 
   const circle = (f: Field) =>
     toCamera
@@ -96,10 +115,10 @@ export function CameraFieldView({ tracking, camera, outputs, setup, wall, bands,
               const lo = Math.max(band.min, bottom);
               const hi = Math.min(band.max, bottom + h);
               if (lo >= hi) return null;
-              return (
+              return (zones ?? [{ left: 0, right: w }]).map((zone, i) => (
                 <polygon
-                  key={limb}
-                  points={points(rect(lo, hi))}
+                  key={`${limb}-${i}`}
+                  points={points(rect(lo, hi, zone.left, zone.right))}
                   fill={FIELD_COLORS[limb]}
                   fillOpacity={0.08}
                   stroke={FIELD_COLORS[limb]}
@@ -108,7 +127,7 @@ export function CameraFieldView({ tracking, camera, outputs, setup, wall, bands,
                   strokeWidth={1}
                   vectorEffect="non-scaling-stroke"
                 />
-              );
+              ));
             })}
             <polygon
               points={points(rect(bottom, bottom + h))}
@@ -116,6 +135,29 @@ export function CameraFieldView({ tracking, camera, outputs, setup, wall, bands,
               strokeWidth={2}
               vectorEffect="non-scaling-stroke"
             />
+            {person &&
+              toCamera &&
+              (() => {
+                const box = personBox(setup);
+                const lo = Math.max(box.bottom, bottom);
+                const hi = Math.min(box.top, bottom + h);
+                if (lo >= hi) return null;
+                return (
+                  <polygon
+                    points={points([
+                      toCamera(box.left, lo),
+                      toCamera(box.right, lo),
+                      toCamera(box.right, hi),
+                      toCamera(box.left, hi),
+                    ])}
+                    fill={personInPlace ? "#4ade80" : "white"}
+                    fillOpacity={personInPlace ? 0.3 : 0.15}
+                    stroke={personInPlace ? "#4ade80" : "white"}
+                    strokeWidth={2}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                );
+              })()}
             {field && (
               <polygon
                 points={points(circle(field))}

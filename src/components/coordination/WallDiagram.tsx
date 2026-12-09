@@ -1,27 +1,20 @@
 import { useId } from "react";
 
-import { FOOT_BAND_CM, HAND_BAND_CM, type CenterMark, type Limb } from "@/lib/coordination";
+import {
+  FOOT_BAND_CM,
+  HAND_BAND_CM,
+  DIGIT_CENTER_FROM_TOP_CM,
+  DIGIT_CM,
+  PERSON_HEAD,
+  PERSON_OUTLINE,
+  personScale,
+  type CenterMark,
+  type Limb,
+  type SideZone,
+} from "@/lib/coordination";
 import type { CoordinationSetup } from "@/lib/types";
 
-/** The person drawn next to the wall, for scale. */
-const PERSON_CM = 175;
-/** Height of the number in the middle, as on the wall. */
-const DIGIT_CM = 25;
-/** Diameter of the dot in the middle, as on the wall. */
-const DOT_CM = 4;
-
 const FIELD_COLORS = { hand: "#22d3ee", foot: "#fb923c" } as const;
-
-/**
- * Outline of a standing person in cm: x from the middle of the body, y up from the floor.
- * The head is drawn on its own as a circle.
- */
-const PERSON_OUTLINE = [
-  "M-5,152 L-20,147 Q-24,145 -24,140 L-28,96 Q-28,90 -23,90 Q-20,90 -20,95",
-  "L-17,128 L-15,96 L-13,4 Q-13,0 -9,0 L-4,0 Q-2,0 -2,4 L-1,86 L1,86 L2,4 Q2,0 4,0",
-  "L9,0 Q13,0 13,4 L15,96 L17,128 L20,95 Q20,90 23,90 Q28,90 28,96 L24,140",
-  "Q24,145 20,147 L5,152 Z",
-].join(" ");
 
 type DiagramField = { xCm: number; yCm: number; radiusCm: number; limb: Limb };
 
@@ -29,10 +22,12 @@ type Props = {
   setup: CoordinationSetup;
   /** fields to draw on the wall, in the same cm as the program uses */
   fields?: DiagramField[];
-  /** the dot or number in the middle; nothing when left out */
+  /** the person figure or the number at the top; nothing when left out */
   center?: CenterMark;
   /** draws where hand and foot fields may appear */
   bands?: Limb[];
+  /** where fields can reach sideways; the whole width when left out */
+  zones?: SideZone[];
   className?: string;
 };
 
@@ -40,10 +35,10 @@ type Props = {
  * The measured wall area to scale, with a person in front of it, the floor and the sizes.
  * Everything is drawn in cm, so what the PO types in Setup is what they see.
  */
-export function WallDiagram({ setup, fields = [], center, bands = [], className }: Props) {
+export function WallDiagram({ setup, fields = [], center, bands = [], zones, className }: Props) {
   const glowId = useId();
   const { widthCm: w, heightCm: h, bottomAboveFloorCm: bottom } = setup;
-  const top = Math.max(bottom + h, PERSON_CM + 15);
+  const top = Math.max(bottom + h, setup.personHeightCm + 15);
 
   // margins around the wall for the sizes and the floor, scaled with the drawing
   const unit = Math.max(w, top) / 400;
@@ -155,20 +150,23 @@ export function WallDiagram({ setup, fields = [], center, bands = [], className 
         if (lo >= hi) return null;
         return (
           <g key={limb}>
-            <rect
-              x={x(0)}
-              y={y(hi)}
-              width={w}
-              height={hi - lo}
-              fill={FIELD_COLORS[limb]}
-              fillOpacity={0.1}
-              stroke={FIELD_COLORS[limb]}
-              strokeOpacity={0.6}
-              strokeWidth={stroke * 0.8}
-              strokeDasharray={`${6 * unit} ${4 * unit}`}
-            />
+            {(zones ?? [{ left: 0, right: w }]).map((zone, i) => (
+              <rect
+                key={i}
+                x={x(zone.left)}
+                y={y(hi)}
+                width={Math.max(0, zone.right - zone.left)}
+                height={hi - lo}
+                fill={FIELD_COLORS[limb]}
+                fillOpacity={0.1}
+                stroke={FIELD_COLORS[limb]}
+                strokeOpacity={0.6}
+                strokeWidth={stroke * 0.8}
+                strokeDasharray={`${6 * unit} ${4 * unit}`}
+              />
+            ))}
             <text
-              x={x(6 * unit)}
+              x={x((zones?.[0]?.left ?? 0) + 6 * unit)}
               y={y(hi) + font * 1.05}
               fontSize={font * 0.85}
               fill={FIELD_COLORS[limb]}
@@ -179,40 +177,28 @@ export function WallDiagram({ setup, fields = [], center, bands = [], className 
         );
       })}
 
-      {/* a person for scale, standing on the floor in front of the middle */}
-      <g transform={`translate(${midX} ${floorY}) scale(1 -1)`}>
-        <path
-          d={PERSON_OUTLINE}
-          className="fill-background stroke-foreground"
-          fillOpacity={0.7}
-          strokeWidth={stroke}
-          strokeLinejoin="round"
-          opacity={0.85}
-        />
-        <circle
-          cx={0}
-          cy={PERSON_CM - 11}
-          r={10}
-          className="fill-background stroke-foreground"
-          fillOpacity={0.7}
-          strokeWidth={stroke}
-          opacity={0.85}
-        />
+      {/* a person in front of the middle: for scale, or projected as where to stand */}
+      <g
+        transform={`translate(${midX} ${floorY}) ${personScale(setup.personWidthCm, setup.personHeightCm)}`}
+        className={
+          center?.kind === "person"
+            ? "fill-foreground stroke-foreground"
+            : "fill-background stroke-foreground"
+        }
+        fillOpacity={center?.kind === "person" ? 0.25 : 0.7}
+        strokeWidth={center?.kind === "person" ? stroke * 2 : stroke}
+        strokeLinejoin="round"
+        opacity={0.85}
+      >
+        <path d={PERSON_OUTLINE} />
+        <circle cx={0} cy={PERSON_HEAD.cy} r={PERSON_HEAD.r} />
       </g>
 
-      {/* the middle mark and the fields, as the projector shows them, on top of the person */}
-      {center?.kind === "dot" && (
-        <circle
-          cx={midX}
-          cy={y(bottom + h / 2)}
-          r={DOT_CM / 2 + unit}
-          className="fill-foreground"
-        />
-      )}
+      {/* the number and the fields, as the projector shows them, on top of the person */}
       {center?.kind === "digit" && (
         <text
           x={midX}
-          y={y(bottom + h / 2)}
+          y={y(bottom + h - DIGIT_CENTER_FROM_TOP_CM)}
           fontSize={DIGIT_CM / 0.72}
           textAnchor="middle"
           dominantBaseline="central"

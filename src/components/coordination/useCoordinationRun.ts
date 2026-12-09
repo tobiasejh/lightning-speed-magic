@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 
 import type { CameraTracking } from "@/components/sensing/useCameraTracking";
 import {
-  REBASE_DELAY_MS,
   SIZES_CM,
+  confirmPosition,
   createRun,
+  markInPlace,
   defaultSettings,
   heightRange,
   registerHit,
@@ -19,7 +20,18 @@ import {
   type RunState,
   type Step,
 } from "@/lib/coordination";
-import { HIT_MIN_CELLS, buildFieldMask, countInMask, maskSize } from "@/lib/coordination-camera";
+import {
+  HIT_MIN_CELLS,
+  buildFieldMask,
+  buildPersonMask,
+  maskSize,
+  readFieldFrame,
+  readPersonFrame,
+  watchField,
+  watchPerson,
+  type FieldWatch,
+  type PersonWatch,
+} from "@/lib/coordination-camera";
 import { CueSounds } from "@/lib/coordination-sounds";
 import type { SyncMessage } from "@/lib/sync";
 import type { CameraConfig, CoordinationSetup, OutputScreen, Surface } from "@/lib/types";
@@ -39,12 +51,18 @@ export type CoordinationRun = {
   /** reasons Start is not possible; empty when it is */
   problems: string[];
   running: boolean;
+  /** the person figure is up until the PO starts the run */
+  positioning: boolean;
+  /** while positioning: the camera has seen the customer on the figure */
+  inPlace: boolean;
   /** waiting for the camera to come on before the run starts */
   starting: boolean;
   /** something the PO should know about how the last run ended */
   notice: string | null;
   start: () => Promise<void>;
   stop: () => void;
+  /** starts the run once the customer stands where the figure showed */
+  startNow: () => void;
   /** forgets the result, ready for the next customer; stops a run first */
   reset: () => void;
 };
@@ -77,15 +95,15 @@ export function useCoordinationRun(args: Args): CoordinationRun {
 
   // the run itself lives in refs, so the clock does not depend on React renders
   const stateRef = useRef<RunState | null>(null);
-  const maskRef = useRef<{ fieldId: number; mask: Uint8Array } | null>(null);
+  const maskRef = useRef<FieldWatch | null>(null);
+  const personRef = useRef<PersonWatch | null>(null);
   const lastFrame = useRef<string>("null");
   const uiAt = useRef(0);
   const timers = useRef<{
     clock: ReturnType<typeof setInterval> | null;
-    rebase: ReturnType<typeof setTimeout> | null;
     unsubscribe: (() => void) | null;
     unlisten: (() => void) | null;
-  }>({ clock: null, rebase: null, unsubscribe: null, unlisten: null });
+  }>({ clock: null, unsubscribe: null, unlisten: null });
   const sounds = useRef<CueSounds | null>(null);
   const latest = useRef(args);
   latest.current = args;
@@ -101,7 +119,7 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     // a field the camera covers with fewer cells than a hit needs can never be hit
     if (!list.length && wall) {
       const radiusCm = SIZES_CM[settings.difficulty] / 2;
-      const sideways = sideRange(setup, radiusCm);
+      const sideways = sideRange(setup, radiusCm, settings);
       const tooSmall = limbsOf(settings).some((limb) => {
         const heights = heightRange(limb, setup, radiusCm);
         if (!sideways || !heights) return false;
@@ -137,11 +155,11 @@ export function useCoordinationRun(args: Args): CoordinationRun {
   const finish = useCallback(() => {
     const t = timers.current;
     if (t.clock) clearInterval(t.clock);
-    if (t.rebase) clearTimeout(t.rebase);
     t.unsubscribe?.();
     t.unlisten?.();
-    timers.current = { clock: null, rebase: null, unsubscribe: null, unlisten: null };
+    timers.current = { clock: null, unsubscribe: null, unlisten: null };
     maskRef.current = null;
+    personRef.current = null;
     pendingStart.current = false;
     post(null);
     setRunning(false);
@@ -167,20 +185,15 @@ export function useCoordinationRun(args: Args): CoordinationRun {
       const field = next.field;
       if (field && field.id !== maskRef.current?.fieldId) {
         maskRef.current = wallSurface
-          ? {
-              fieldId: field.id,
-              mask:
-                buildFieldMask(cam, outs, wallSetup, wallSurface.corners, field) ??
-                new Uint8Array(0),
-            }
+          ? watchField(
+              field.id,
+              buildFieldMask(cam, outs, wallSetup, wallSurface.corners, field) ?? new Uint8Array(0),
+              field.shownAt,
+            )
           : null;
-        // once the camera sees the new field, its light becomes background
-        const t = timers.current;
-        if (t.rebase) clearTimeout(t.rebase);
-        t.rebase = setTimeout(
-          () => cams.rebase(),
-          Math.max(0, field.shownAt + REBASE_DELAY_MS - performance.now()),
-        );
+        // the new field's light must not count as movement: the camera follows it until it
+        // is still (see readFieldFrame)
+        cams.rebase();
       } else if (!field) {
         maskRef.current = null;
       }
@@ -207,7 +220,14 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     setNotice(null);
     maskRef.current = null;
     lastFrame.current = "null";
-    apply(createRun(settingsRef.current, performance.now(), Math.random));
+    const now = performance.now();
+    const { camera: cam, outputs: outs, setup: wallSetup, surfaces: list } = latest.current;
+    const wallSurface = list.find((surface) => surface.id === wallSetup.wallSurfaceId);
+    // the cells where the camera sees the person figure; without them the PO starts by hand
+    const personMask = wallSurface && buildPersonMask(cam, outs, wallSetup, wallSurface.corners);
+    personRef.current = personMask ? watchPerson(personMask, now) : null;
+    latest.current.tracking.rebase();
+    apply(createRun(settingsRef.current, now, Math.random));
     setRunning(true);
 
     const t = timers.current;
@@ -220,9 +240,26 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     // the camera's grid after every analysed frame; the first movement in the field decides it
     t.unsubscribe = latest.current.tracking.subscribe((cells, now) => {
       const current = stateRef.current;
+      if (current?.phase === "positioning") {
+        const person = personRef.current;
+        if (!person) return;
+        const read = readPersonFrame(person, cells, now);
+        personRef.current = read.watch;
+        if (read.rebase) latest.current.tracking.rebase();
+        if (read.inPlace) {
+          personRef.current = null;
+          // the figure goes away: its missing light must not count as movement either
+          latest.current.tracking.rebase();
+          apply(markInPlace(current));
+        }
+        return;
+      }
       const field = maskRef.current;
       if (!current?.field || !field || field.fieldId !== current.field.id) return;
-      if (countInMask(cells, field.mask) >= HIT_MIN_CELLS) apply(registerHit(current, now));
+      const read = readFieldFrame(field, cells, now);
+      maskRef.current = read.watch;
+      if (read.rebase) latest.current.tracking.rebase();
+      if (read.hit) apply(registerHit(current, now));
     });
 
     // a projector window opened during the run gets the wall as it is now
@@ -266,11 +303,30 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     }
   }, [tracking.stream, tracking.error, tracking.missing, beginRun]);
 
+  // a new size of the person figure while it is up: the camera watches the new box
+  useEffect(() => {
+    const current = stateRef.current;
+    if (current?.phase !== "positioning" || !wall) return;
+    const mask = buildPersonMask(camera, outputs, setup, wall.corners);
+    personRef.current = mask ? watchPerson(mask, performance.now()) : null;
+    tracking.rebase();
+    if (current.personInPlace) apply({ state: { ...current, personInPlace: false }, events: [] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the figure's size
+  }, [setup.personWidthCm, setup.personHeightCm]);
+
   const stop = useCallback(() => {
     pendingStart.current = false;
     setStarting(false);
     const current = stateRef.current;
-    if (current && current.phase === "running") apply(stopRun(current));
+    if (current && current.phase !== "finished") apply(stopRun(current));
+  }, [apply]);
+
+  const startNow = useCallback(() => {
+    const current = stateRef.current;
+    if (current?.phase !== "positioning") return;
+    personRef.current = null;
+    latest.current.tracking.rebase();
+    apply(confirmPosition(current, performance.now()));
   }, [apply]);
 
   // without a camera the run cannot see anything: stop it and keep what it has counted
@@ -293,7 +349,6 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     () => () => {
       const t = timers.current;
       if (t.clock) clearInterval(t.clock);
-      if (t.rebase) clearTimeout(t.rebase);
       t.unsubscribe?.();
       t.unlisten?.();
       latest.current.channel.current?.postMessage({
@@ -312,10 +367,13 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     state,
     problems,
     running,
+    positioning: running && state?.phase === "positioning",
+    inPlace: running && state?.phase === "positioning" && state.personInPlace,
     starting,
     notice,
     start,
     stop,
+    startNow,
     reset,
   };
 }

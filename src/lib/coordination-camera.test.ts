@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ARM_MAX_MS,
+  ARM_MIN_MS,
+  ARM_QUIET_MS,
+  buildPersonMask,
   HIT_MARGIN_CM,
+  PERSON_GAP_MS,
+  PERSON_HOLD_MS,
+  readFieldFrame,
+  readPersonFrame,
+  watchField,
+  watchPerson,
   buildFieldMask,
   canvasToCamera,
   wallCmToCamera,
@@ -40,6 +50,8 @@ const setup: CoordinationSetup = {
   widthCm: 320,
   heightCm: 240,
   bottomAboveFloorCm: 0,
+  personWidthCm: 60,
+  personHeightCm: 180,
 };
 const wallCorners = rect(0, 0, 1, 1);
 
@@ -168,5 +180,100 @@ describe("canvasToCamera", () => {
     expect(middle.x).toBeCloseTo(0.5, 6);
     expect(middle.y).toBeCloseTo(0.5, 6);
     expect(canvasToCamera({ ...camera, corners: null }, outputs)).toBeNull();
+  });
+});
+
+describe("readFieldFrame", () => {
+  const mask = Uint8Array.from([1, 1, 1, 0]);
+  const still = new Uint8Array(4);
+  const moving = Uint8Array.from([1, 1, 0, 0]);
+
+  it("takes the field's own light as background until it is still", () => {
+    let watch = watchField(1, mask, 0);
+    // the projected circle shows up late in the camera picture
+    let read = readFieldFrame(watch, moving, ARM_MIN_MS + 50);
+    expect(read).toMatchObject({ hit: false, rebase: true });
+    watch = read.watch;
+    read = readFieldFrame(watch, still, ARM_MIN_MS + 50 + ARM_QUIET_MS - 1);
+    expect(read.watch.armed).toBe(false);
+    read = readFieldFrame(read.watch, still, ARM_MIN_MS + 50 + ARM_QUIET_MS);
+    expect(read).toMatchObject({ hit: false, rebase: true });
+    expect(read.watch.armed).toBe(true);
+    expect(readFieldFrame(read.watch, moving, ARM_MIN_MS + 400).hit).toBe(true);
+  });
+
+  it("never arms before ARM_MIN_MS, even when still", () => {
+    const read = readFieldFrame(watchField(1, mask, 0), still, ARM_MIN_MS - 1);
+    expect(read.watch.armed).toBe(false);
+  });
+
+  it("arms by ARM_MAX_MS whatever it sees", () => {
+    const read = readFieldFrame(watchField(1, mask, 0), moving, ARM_MAX_MS);
+    expect(read.watch.armed).toBe(true);
+    expect(read.hit).toBe(false);
+  });
+});
+
+describe("readPersonFrame", () => {
+  // eight cells of figure; a quarter of them is two
+  const mask = Uint8Array.from([1, 1, 1, 1, 1, 1, 1, 1]);
+  const still = new Uint8Array(8);
+  const someone = Uint8Array.from([1, 1, 1, 0, 0, 0, 0, 0]);
+  const armed = () => {
+    let watch = watchPerson(mask, 0);
+    watch = readPersonFrame(watch, still, ARM_MIN_MS).watch;
+    expect(watch.armed).toBe(true);
+    return watch;
+  };
+
+  it("waits out the figure's own light", () => {
+    const read = readPersonFrame(watchPerson(mask, 0), someone, 100);
+    expect(read).toMatchObject({ inPlace: false, rebase: true });
+  });
+
+  it("is in place once someone has stood on the figure for a moment", () => {
+    let watch = armed();
+    const t0 = ARM_MIN_MS + 40;
+    // a frame every 40 ms, with a short gap that is still the same person
+    const gap = { from: t0 + 120, to: t0 + 120 + PERSON_GAP_MS - 80 };
+    let inPlaceAt: number | null = null;
+    for (let t = t0; t <= t0 + PERSON_HOLD_MS + 40 && inPlaceAt === null; t += 40) {
+      const read = readPersonFrame(watch, t >= gap.from && t < gap.to ? still : someone, t);
+      watch = read.watch;
+      if (read.inPlace) inPlaceAt = t;
+    }
+    expect(inPlaceAt).toBeGreaterThanOrEqual(t0 + PERSON_HOLD_MS);
+    expect(inPlaceAt).toBeLessThanOrEqual(t0 + PERSON_HOLD_MS + 40);
+  });
+
+  it("starts over when they step away", () => {
+    const t0 = ARM_MIN_MS + 40;
+    let read = readPersonFrame(armed(), someone, t0);
+    read = readPersonFrame(read.watch, still, t0 + PERSON_GAP_MS + 50);
+    read = readPersonFrame(read.watch, someone, t0 + PERSON_HOLD_MS);
+    expect(read.inPlace).toBe(false);
+  });
+
+  it("ignores a little movement, such as a hand passing", () => {
+    const hand = Uint8Array.from([1, 0, 0, 0, 0, 0, 0, 0]);
+    let watch = armed();
+    for (let t = ARM_MIN_MS; t < ARM_MIN_MS + 2000; t += 40) {
+      const read = readPersonFrame(watch, hand, t);
+      expect(read.inPlace).toBe(false);
+      watch = read.watch;
+    }
+  });
+});
+
+describe("buildPersonMask", () => {
+  it("covers the figure's box in the middle, at the size set up", () => {
+    const mask = buildPersonMask(camera, outputs, setup, wallCorners)!;
+    for (let i = 0; i < mask.length; i++) {
+      const spot = cellCm(i % GRID_W, Math.floor(i / GRID_W));
+      const inside = Math.abs(spot.xCm - 160) <= 30 && spot.yCm <= 180;
+      expect(mask[i]).toBe(inside ? 1 : 0);
+    }
+    const narrow = buildPersonMask(camera, outputs, { ...setup, personWidthCm: 30 }, wallCorners)!;
+    expect(maskSize(narrow)).toBeLessThan(maskSize(mask));
   });
 });

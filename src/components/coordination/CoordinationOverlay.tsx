@@ -1,12 +1,17 @@
-import type { CoordinationFrame } from "@/lib/coordination";
+import {
+  DIGIT_CENTER_FROM_TOP_CM,
+  DIGIT_CM,
+  PERSON_HEAD,
+  PERSON_OUTLINE,
+  personScale,
+  type CoordinationFrame,
+} from "@/lib/coordination";
 import { quadMatrix } from "@/lib/warp";
 
 /** Pixels per cm inside the wall element; the warp scales it to the real wall. */
 const PX_PER_CM = 4;
-/** Diameter of the dot in the middle, in cm. */
-const DOT_CM = 4;
-/** Height of the number in the middle, in cm. */
-const DIGIT_CM = 25;
+/** Line width of the person figure, in cm. */
+const PERSON_LINE_CM = 2;
 
 const FIELD_COLORS = { hand: "#22d3ee", foot: "#fb923c" } as const;
 
@@ -39,23 +44,34 @@ export function CoordinationOverlay({ frame, canvas }: Props) {
         transform: quadMatrix(w, h, corners),
       }}
     >
-      {center?.kind === "dot" && (
-        <div
-          className="absolute rounded-full bg-white"
-          style={{
-            left: w / 2 - (DOT_CM * PX_PER_CM) / 2,
-            top: h / 2 - (DOT_CM * PX_PER_CM) / 2,
-            width: DOT_CM * PX_PER_CM,
-            height: DOT_CM * PX_PER_CM,
-          }}
-        />
+      {center?.kind === "person" && (
+        // at the size set up, standing on the floor in the middle: where to stand
+        <svg
+          className="absolute inset-0"
+          width={w}
+          height={h}
+          viewBox={`0 0 ${frame.widthCm} ${frame.heightCm}`}
+        >
+          <g
+            transform={`translate(${frame.widthCm / 2} ${frame.heightCm + frame.bottomAboveFloorCm}) ${personScale(center.widthCm, center.heightCm)}`}
+            fill="white"
+            fillOpacity={0.2}
+            stroke="white"
+            strokeWidth={PERSON_LINE_CM}
+            strokeLinejoin="round"
+          >
+            <path d={PERSON_OUTLINE} />
+            <circle cx={0} cy={PERSON_HEAD.cy} r={PERSON_HEAD.r} />
+          </g>
+        </svg>
       )}
       {center?.kind === "digit" && (
         <div
           className="absolute flex items-center justify-center font-bold text-white"
           style={{
             left: w / 2 - DIGIT_CM * PX_PER_CM,
-            top: h / 2 - DIGIT_CM * PX_PER_CM,
+            // at the top of the wall, above the customer's head
+            top: (DIGIT_CENTER_FROM_TOP_CM - DIGIT_CM) * PX_PER_CM,
             width: DIGIT_CM * PX_PER_CM * 2,
             height: DIGIT_CM * PX_PER_CM * 2,
             // digits are about 0.72 of the font size tall

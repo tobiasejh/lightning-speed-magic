@@ -6,20 +6,24 @@ import {
   HAND_BAND_CM,
   MAX_SAME_LIMB_IN_ROW,
   SETTLE_MS,
-  SIDE_OFFSET_CM,
+  DEFAULT_SIDE_CM,
   SIZES_CM,
   FIELD_MS,
   DURATION_S,
   clampDurationS,
   clampFieldMs,
+  confirmPosition,
   coordinationWallSurface,
   pauseFor,
   createRun,
   defaultSettings,
   formatResult,
+  markInPlace,
   nextDigit,
   nextLimb,
   registerHit,
+  sideRange,
+  sideZones,
   stopRun,
   tick,
   toFrame,
@@ -51,6 +55,8 @@ const setup = (patch: Partial<CoordinationSetup> = {}): CoordinationSetup => ({
   widthCm: 300,
   heightCm: 200,
   bottomAboveFloorCm: 0,
+  personWidthCm: 56,
+  personHeightCm: 175,
   ...patch,
 });
 
@@ -95,9 +101,13 @@ const calibrated = (patch: Partial<CameraConfig> = {}): CameraConfig => ({
   ...patch,
 });
 
-/** Runs `tick` until a field is up, and returns that state. */
+/** A run whose customer is in place at `now`. */
+const begin = (runSettings: RunSettings, now: number, rng: () => number) =>
+  confirmPosition(createRun(runSettings, now, rng).state, now).state;
+
+/** Runs `tick` until a field is up, and returns that state. Confirms the position first. */
 const untilField = (state: RunState, now: number, rng: () => number, wallSetup = setup()) => {
-  let current = state;
+  let current = state.phase === "positioning" ? confirmPosition(state, now).state : state;
   let t = now;
   while (!current.field && current.phase === "running") {
     t += 50;
@@ -107,14 +117,41 @@ const untilField = (state: RunState, now: number, rng: () => number, wallSetup =
 };
 
 describe("createRun", () => {
-  it("plays the start sound and runs for the chosen time", () => {
-    const { state, events } = createRun(settings({ durationS: 60 }), 1000, seeded());
-    expect(events).toEqual(["start"]);
-    expect(state.phase).toBe("running");
-    expect(state.endsAt).toBe(61_000);
+  it("waits for the customer to stand on the figure before anything starts", () => {
+    const rng = seeded();
+    const { state, events } = createRun(settings({ durationS: 60 }), 1000, rng);
+    expect(events).toEqual([]);
+    expect(state.phase).toBe("positioning");
     expect(state.field).toBeNull();
     expect(state.tally.digitsShown).toBe(0);
     expect(state.digit).toBeNull();
+    // no fields and no end while waiting, however long it takes
+    expect(tick(state, setup(), 500_000, rng)).toEqual({ state, events: [] });
+  });
+
+  it("plays the start sound and runs for the chosen time once the customer is in place", () => {
+    const { state } = createRun(settings({ durationS: 60 }), 1000, seeded());
+    const { state: started, events } = confirmPosition(state, 5000);
+    expect(events).toEqual(["start"]);
+    expect(started.phase).toBe("running");
+    expect(started.startedAt).toBe(5000);
+    expect(started.endsAt).toBe(65_000);
+    expect(started.nextFieldAt).toBe(5000 + started.pauseMs);
+    expect(confirmPosition(started, 9000)).toEqual({ state: started, events: [] });
+  });
+
+  it("keeps the figure up when the customer is in place, until the PO starts", () => {
+    const rng = seeded();
+    const { state } = createRun(settings(), 0, rng);
+    const placed = markInPlace(state);
+    expect(placed.events).toEqual([]);
+    expect(placed.state.phase).toBe("positioning");
+    const person = { kind: "person", widthCm: 56, heightCm: 175 };
+    expect(toFrame(state, setup(), wall()).center).toEqual(person);
+    expect(toFrame(placed.state, setup(), wall()).center).toEqual(person);
+    expect(placed.state.personInPlace).toBe(true);
+    expect(tick(placed.state, setup(), 500_000, rng).state).toBe(placed.state);
+    expect(confirmPosition(placed.state, 100).state.phase).toBe("running");
   });
 
   it("takes the speed and length from the sliders, with the pause following the speed", () => {
@@ -146,7 +183,7 @@ describe("createRun", () => {
 describe("tick", () => {
   it("shows the first field only after the pause", () => {
     const rng = seeded();
-    const { state } = createRun(settings({ fieldMs: 2500 }), 0, rng);
+    const state = begin(settings({ fieldMs: 2500 }), 0, rng);
     const visibleMs = 2500;
     const pauseMs = pauseFor(visibleMs);
     expect(tick(state, setup(), pauseMs - 1, rng).state.field).toBeNull();
@@ -171,8 +208,8 @@ describe("tick", () => {
         expect(field.yCm).toBeGreaterThanOrEqual(Math.max(band.min, radius + EDGE_MARGIN_CM));
         expect(field.yCm).toBeLessThanOrEqual(band.max);
         const offset = Math.abs(field.xCm - 150);
-        expect(offset).toBeGreaterThanOrEqual(SIDE_OFFSET_CM.min);
-        expect(offset).toBeLessThanOrEqual(SIDE_OFFSET_CM.max);
+        expect(offset).toBeGreaterThanOrEqual(DEFAULT_SIDE_CM.min);
+        expect(offset).toBeLessThanOrEqual(DEFAULT_SIDE_CM.max);
         expect(field.xCm - radius).toBeGreaterThanOrEqual(EDGE_MARGIN_CM);
         expect(field.xCm + radius).toBeLessThanOrEqual(300 - EDGE_MARGIN_CM);
         expect(field.side).toBe(field.xCm < 150 ? "left" : "right");
@@ -210,7 +247,7 @@ describe("tick", () => {
 
   it("does not start a field that cannot run its full time before the end", () => {
     const rng = seeded();
-    const { state } = createRun(settings({ durationS: 60, fieldMs: 4000 }), 0, rng);
+    const state = begin(settings({ durationS: 60, fieldMs: 4000 }), 0, rng);
     const late = { ...state, nextFieldAt: 57_000 };
     // slow fields stay up 4 s, so one starting at 57 s would end after the 60 s
     expect(tick(late, setup(), 57_000, rng).state.field).toBeNull();
@@ -333,6 +370,39 @@ describe("nextDigit", () => {
   });
 });
 
+describe("sideways distance", () => {
+  it("puts fields only as far out as the PO chose", () => {
+    const rng = seeded(4);
+    let state = begin(settings({ sideMinCm: 60, sideMaxCm: 70, durationS: 600 }), 0, rng);
+    let now = 0;
+    for (let i = 0; i < 40; i++) {
+      ({ state, now } = untilField(state, now, rng));
+      const offset = Math.abs(state.field!.xCm - 150);
+      expect(offset).toBeGreaterThanOrEqual(60);
+      expect(offset).toBeLessThanOrEqual(70);
+      ({ state } = tick(state, setup(), state.field!.expiresAt, rng));
+    }
+  });
+
+  it("cuts the range off where the wall area ends", () => {
+    // 300 cm wide, 9 cm radius, 3 cm margin: at most 138 cm from the middle
+    expect(sideRange(setup(), 9, { sideMinCm: 40, sideMaxCm: 250 })).toEqual({ min: 40, max: 138 });
+    expect(sideRange(setup(), 9, { sideMinCm: 200, sideMaxCm: 250 })).toBeNull();
+    expect(
+      validateSetup(setup(), settings({ sideMinCm: 200, sideMaxCm: 250 }), [wall()], calibrated()),
+    ).toEqual([
+      "The wall area is too narrow for fields this far out to the side. Bring them closer in Settings.",
+    ]);
+  });
+
+  it("marks a stretch on each side of the middle, whole circles included", () => {
+    expect(sideZones(setup(), 10, { sideMinCm: 40, sideMaxCm: 100 })).toEqual([
+      { left: 40, right: 120 },
+      { left: 180, right: 260 },
+    ]);
+  });
+});
+
 describe("validateSetup", () => {
   it("accepts a calibrated camera and a wall area that fits", () => {
     expect(validateSetup(setup(), settings(), [wall()], calibrated())).toEqual([]);
@@ -377,17 +447,22 @@ describe("validateSetup", () => {
 
   it("wants room out to the side", () => {
     expect(validateSetup(setup({ widthCm: 100 }), settings(), [wall()], calibrated())).toEqual([
-      "The wall area is too narrow for fields out to the side.",
+      "The wall area is too narrow for fields this far out to the side. Bring them closer in Settings.",
     ]);
   });
 });
 
 describe("toFrame", () => {
-  it("shows the dot, or the number with dual task, and the current field", () => {
+  it("shows the person figure, then the number with dual task, and the current field", () => {
     const rng = seeded();
     const start = createRun(settings(), 0, rng).state;
-    expect(toFrame(start, setup(), wall()).center).toEqual({ kind: "dot" });
+    expect(toFrame(start, setup({ personWidthCm: 40 }), wall()).center).toEqual({
+      kind: "person",
+      widthCm: 40,
+      heightCm: 175,
+    });
     const { state } = untilField(start, 0, rng);
+    expect(toFrame(state, setup(), wall()).center).toBeNull();
     const frame = toFrame(state, setup(), wall());
     expect(frame.outputId).toBe("out1");
     expect(frame.widthCm).toBe(300);
@@ -397,7 +472,7 @@ describe("toFrame", () => {
       radiusCm: state.field!.radiusCm,
       limb: state.field!.limb,
     });
-    const dual = createRun(settings({ dualTask: true }), 0, rng).state;
+    const dual = begin(settings({ dualTask: true }), 0, rng);
     expect(toFrame(dual, setup(), wall()).center).toEqual({ kind: "digit", value: dual.digit });
     expect(toFrame(stopRun(dual).state, setup(), wall()).center).toBeNull();
   });
@@ -428,6 +503,12 @@ describe("upgradeCoordination", () => {
       widthCm: 300,
       heightCm: 200,
       bottomAboveFloorCm: 0,
+      personWidthCm: 56,
+      personHeightCm: 175,
+    });
+    expect(upgradeCoordination({ personWidthCm: 5, personHeightCm: 900 })).toMatchObject({
+      personWidthCm: 20,
+      personHeightCm: 250,
     });
   });
 
@@ -439,7 +520,14 @@ describe("upgradeCoordination", () => {
         heightCm: 5000,
         bottomAboveFloorCm: Number.NaN,
       }),
-    ).toEqual({ wallSurfaceId: "a", widthCm: 50, heightCm: 1000, bottomAboveFloorCm: 0 });
+    ).toEqual({
+      wallSurfaceId: "a",
+      widthCm: 50,
+      heightCm: 1000,
+      bottomAboveFloorCm: 0,
+      personWidthCm: 56,
+      personHeightCm: 175,
+    });
     expect(
       upgradeCoordination({ wallSurfaceId: 4 as unknown as string, bottomAboveFloorCm: 400 }),
     ).toMatchObject({ wallSurfaceId: null, bottomAboveFloorCm: 300 });

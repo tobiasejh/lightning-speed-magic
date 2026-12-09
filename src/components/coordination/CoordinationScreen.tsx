@@ -1,6 +1,7 @@
 import {
   Box,
   Crosshair,
+  PersonStanding,
   Play,
   Plus,
   RotateCcw,
@@ -31,17 +32,25 @@ import {
   DURATION_S,
   FIELD_MS,
   SIZES_CM,
+  centerFor,
   formatResult,
   heightRange,
   pauseFor,
+  SIDE_OFFSET_CM,
   sideRange,
-  type CenterMark,
+  sideZones,
   type Difficulty,
   type Limb,
   type Limbs,
 } from "@/lib/coordination";
 import type { CameraTracking } from "@/components/sensing/useCameraTracking";
-import type { CameraConfig, CoordinationSetup, OutputScreen, Surface } from "@/lib/types";
+import {
+  PERSON_SIZE_CM,
+  type CameraConfig,
+  type CoordinationSetup,
+  type OutputScreen,
+  type Surface,
+} from "@/lib/types";
 
 import { CameraFieldView } from "./CameraFieldView";
 import type { CoordinationRun } from "./useCoordinationRun";
@@ -222,7 +231,8 @@ export function CoordinationScreen({
   onAddWallSurface,
   onNewShow,
 }: Props) {
-  const { settings, setSettings, state, problems, running, starting, notice } = run;
+  const { settings, setSettings, state, problems, running, positioning, starting, notice } = run;
+  const { inPlace } = run;
   const wall = surfaces.find((surface) => surface.id === setup.wallSurfaceId) ?? null;
   const locked = running || starting;
   const finished = state?.phase === "finished";
@@ -239,7 +249,10 @@ export function CoordinationScreen({
 
   // one example field per limb in the chosen size: hands to the left, feet to the right
   const radiusCm = SIZES_CM[settings.difficulty] / 2;
-  const sideways = sideRange(setup, radiusCm);
+  const sideways = sideRange(setup, radiusCm, settings);
+  const zones = sideZones(setup, radiusCm, settings);
+  // the farthest a field can go on this wall, when the PO asks for more
+  const sideCapped = !!sideways && sideways.max < settings.sideMaxCm;
   const examples = limbs.flatMap((limb) => {
     const heights = heightRange(limb, setup, radiusCm);
     if (!sideways || !heights) return [];
@@ -249,14 +262,8 @@ export function CoordinationScreen({
     ];
   });
 
-  // what the projector shows right now, or the dot before a run
-  const liveCenter: CenterMark = !state
-    ? { kind: "dot" }
-    : state.phase === "finished"
-      ? null
-      : state.dualTask && state.digit !== null
-        ? { kind: "digit", value: state.digit }
-        : { kind: "dot" };
+  // what the projector shows right now, or the person figure before a run
+  const liveCenter = centerFor(state, setup);
   const liveFields = state?.field ? [state.field] : [];
 
   return (
@@ -400,6 +407,30 @@ export function CoordinationScreen({
             />
           </Row>
           <LabeledRow
+            label="Distance to the side"
+            value={`${settings.sideMinCm}–${settings.sideMaxCm} cm from the middle`}
+            hint={
+              sideCapped
+                ? `Only up to ${Math.floor(sideways!.max)} cm fits on this wall area`
+                : "How close to and how far from the middle the fields come"
+            }
+          >
+            <Slider
+              title="Set how close to and how far from the middle the fields may come"
+              thumbLabels={["Closest to the middle", "Farthest from the middle"]}
+              value={[settings.sideMinCm, settings.sideMaxCm]}
+              min={SIDE_OFFSET_CM.min}
+              max={SIDE_OFFSET_CM.max}
+              step={SIDE_OFFSET_CM.step}
+              minStepsBetweenThumbs={0}
+              disabled={locked}
+              onValueChange={([lo, hi]) => {
+                if (lo !== undefined && hi !== undefined)
+                  setSettings({ sideMinCm: lo, sideMaxCm: hi });
+              }}
+            />
+          </LabeledRow>
+          <LabeledRow
             label="Speed"
             value={`${seconds(settings.fieldMs)} per field · ${seconds(pauseFor(settings.fieldMs))} pause`}
             hint="Slow to the left, fast to the right"
@@ -421,7 +452,7 @@ export function CoordinationScreen({
           </LabeledRow>
           <Row
             label="Dual task"
-            hint="Shows a number in the middle that the customer says out loud"
+            hint="Shows a number at the top of the wall that the customer says out loud"
           >
             <Switch
               checked={settings.dualTask}
@@ -447,8 +478,9 @@ export function CoordinationScreen({
           <WallDiagram
             setup={setup}
             bands={limbs}
+            zones={zones}
             fields={examples}
-            center={settings.dualTask ? { kind: "digit", value: 7 } : { kind: "dot" }}
+            center={settings.dualTask ? { kind: "digit", value: 7 } : null}
             className="max-h-[26rem] w-full"
           />
         </DiagramPanel>
@@ -458,16 +490,32 @@ export function CoordinationScreen({
         <div className="space-y-4">
           <Section title="Run" icon={Play}>
             <div className="flex flex-wrap items-center gap-3">
-              {locked ? (
+              {positioning ? (
+                <>
+                  <Button
+                    title="Start the run: the fields begin and the time counts"
+                    onClick={run.startNow}
+                  >
+                    <Play className="size-4" /> Start
+                  </Button>
+                  <Button variant="secondary" onClick={run.stop}>
+                    <Square className="size-4" /> Cancel
+                  </Button>
+                </>
+              ) : locked ? (
                 <Button variant="destructive" onClick={run.stop}>
                   <Square className="size-4" /> Stop
                 </Button>
               ) : (
-                <Button disabled={problems.length > 0} onClick={() => void run.start()}>
-                  <Play className="size-4" /> Start
+                <Button
+                  disabled={problems.length > 0}
+                  title="Project the person figure that shows the customer where to stand"
+                  onClick={() => void run.start()}
+                >
+                  <PersonStanding className="size-4" /> Show where to stand
                 </Button>
               )}
-              {running && state && (
+              {running && !positioning && state && (
                 <span className="text-2xl font-semibold tabular-nums">
                   {clock(state.endsAt - performance.now())}
                 </span>
@@ -487,11 +535,22 @@ export function CoordinationScreen({
               </ul>
             )}
             {notice && <p className="text-xs text-destructive">{notice}</p>}
-            {running && state && (
+            {positioning &&
+              (inPlace ? (
+                <p className="text-sm font-medium text-primary">
+                  The camera sees the customer on the person. Press Start when they are ready.
+                </p>
+              ) : (
+                <p className="text-sm">
+                  Waiting for the customer to stand on the person on the wall. It stays up until you
+                  press Start.
+                </p>
+              ))}
+            {running && !positioning && state && (
               <p className="text-sm tabular-nums">{formatResult(state.tally, state)}</p>
             )}
             <p className="text-xs text-muted-foreground">
-              Watch that the customer keeps looking at the middle.
+              Watch that the customer keeps looking straight ahead.
             </p>
           </Section>
 
@@ -503,8 +562,43 @@ export function CoordinationScreen({
               setup={setup}
               wall={wall}
               bands={limbs}
+              zones={zones}
               field={state?.field ?? null}
+              person={positioning}
+              personInPlace={inPlace}
             />
+            <LabeledRow
+              label="Person width"
+              value={`${setup.personWidthCm} cm`}
+              hint="The person on the wall and the box the camera watches"
+            >
+              <Slider
+                title="Set how wide the person on the wall is"
+                thumbLabel="Person width"
+                value={[setup.personWidthCm]}
+                min={PERSON_SIZE_CM.width.min}
+                max={PERSON_SIZE_CM.width.max}
+                step={PERSON_SIZE_CM.width.step}
+                disabled={running && !positioning}
+                onValueChange={([v]) => {
+                  if (v !== undefined) onSetup({ personWidthCm: v });
+                }}
+              />
+            </LabeledRow>
+            <LabeledRow label="Person height" value={`${setup.personHeightCm} cm`}>
+              <Slider
+                title="Set how tall the person on the wall is, from the floor"
+                thumbLabel="Person height"
+                value={[setup.personHeightCm]}
+                min={PERSON_SIZE_CM.height.min}
+                max={PERSON_SIZE_CM.height.max}
+                step={PERSON_SIZE_CM.height.step}
+                disabled={running && !positioning}
+                onValueChange={([v]) => {
+                  if (v !== undefined) onSetup({ personHeightCm: v });
+                }}
+              />
+            </LabeledRow>
           </Section>
 
           {finished && state && (

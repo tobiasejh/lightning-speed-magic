@@ -50,8 +50,12 @@ export const HAND_BAND_CM = { min: 120, max: 170 };
 /** Where the middle of a foot field may be, in cm above the floor. */
 export const FOOT_BAND_CM = { min: 10, max: 35 };
 
-/** How far the middle of a field is from the middle of the wall area, sideways, in cm. */
-export const SIDE_OFFSET_CM = { min: 40, max: 110 };
+/**
+ * How far the middle of a field may be from the middle of the wall area, sideways, in cm:
+ * the range the PO can choose from, and the default.
+ */
+export const SIDE_OFFSET_CM = { min: 10, max: 250, step: 5 };
+export const DEFAULT_SIDE_CM = { min: 40, max: 110 };
 
 /** Space kept between a field and the edge of the wall area (or the floor), in cm. */
 export const EDGE_MARGIN_CM = 3;
@@ -59,11 +63,42 @@ export const EDGE_MARGIN_CM = 3;
 /** Movement this soon after a field appears is the field's own light, not the customer. */
 export const SETTLE_MS = 300;
 
-/** When the camera takes the picture with the new field in it as its background. */
-export const REBASE_DELAY_MS = 200;
-
 /** With both hands and feet, the same limb comes at most this many times in a row. */
 export const MAX_SAME_LIMB_IN_ROW = 2;
+
+/** Height of PERSON_OUTLINE as drawn, in cm from the floor. */
+export const PERSON_HEIGHT_CM = 175;
+/** Width of PERSON_OUTLINE as drawn, in cm: the widest point is the arms. */
+export const PERSON_WIDTH_CM = 56;
+
+/**
+ * Outline of a standing person in cm: x from the middle of the body, y up from the floor.
+ * The head is drawn on its own as a circle (PERSON_HEAD). Scale it with `personScale` to
+ * the size set up for the show.
+ */
+export const PERSON_OUTLINE = [
+  "M-5,152 L-20,147 Q-24,145 -24,140 L-28,96 Q-28,90 -23,90 Q-20,90 -20,95",
+  "L-17,128 L-15,96 L-13,4 Q-13,0 -9,0 L-4,0 Q-2,0 -2,4 L-1,86 L1,86 L2,4 Q2,0 4,0",
+  "L9,0 Q13,0 13,4 L15,96 L17,128 L20,95 Q20,90 23,90 Q28,90 28,96 L24,140",
+  "Q24,145 20,147 L5,152 Z",
+].join(" ");
+
+/** The head of the person figure, in the same cm as PERSON_OUTLINE. */
+export const PERSON_HEAD = { cy: PERSON_HEIGHT_CM - 11, r: 10 };
+
+/** Height of the dual-task number on the wall, in cm. */
+export const DIGIT_CM = 25;
+/** Space between the top of the wall area and the number, in cm. */
+export const DIGIT_TOP_MARGIN_CM = 5;
+/**
+ * Where the middle of the number is, in cm down from the top of the wall area: at the top,
+ * above the customer's head, so their body does not hide it.
+ */
+export const DIGIT_CENTER_FROM_TOP_CM = DIGIT_TOP_MARGIN_CM + DIGIT_CM / 2;
+
+/** SVG scale that draws PERSON_OUTLINE at this size, upright with y going down. */
+export const personScale = (widthCm: number, heightCm: number) =>
+  `scale(${widthCm / PERSON_WIDTH_CM} ${-heightCm / PERSON_HEIGHT_CM})`;
 
 // ----- Types -----
 
@@ -71,7 +106,8 @@ export type Limbs = "hands" | "feet" | "both";
 export type Limb = "hand" | "foot";
 export type Side = "left" | "right";
 export type Difficulty = "easy" | "normal" | "hard";
-export type RunPhase = "running" | "finished";
+/** positioning: the person figure is up until the PO starts the run */
+export type RunPhase = "positioning" | "running" | "finished";
 export type RunEvent = "start" | "hit" | "miss" | "end";
 
 export type RunSettings = {
@@ -79,10 +115,14 @@ export type RunSettings = {
   difficulty: Difficulty;
   /** how long a field stays up, in ms: the speed; the pause follows from it */
   fieldMs: number;
-  /** a number in the middle that the customer says out loud */
+  /** a number at the top of the wall that the customer says out loud */
   dualTask: boolean;
   /** length of the run in seconds */
   durationS: number;
+  /** closest the middle of a field comes to the middle of the wall, sideways, in cm */
+  sideMinCm: number;
+  /** farthest the middle of a field goes from the middle of the wall, sideways, in cm */
+  sideMaxCm: number;
 };
 
 /** A field on the wall. x from the left edge of the wall area, y from the floor, in cm. */
@@ -110,8 +150,15 @@ export type RunState = {
   limbs: Limbs;
   dualTask: boolean;
   radiusCm: number;
+  /** sideways distances of the fields, as chosen in the settings */
+  sideMinCm: number;
+  sideMaxCm: number;
   visibleMs: number;
   pauseMs: number;
+  /** length of the run; it starts counting when the PO starts the run */
+  durationMs: number;
+  /** while positioning: the camera has seen the customer on the figure */
+  personInPlace: boolean;
   /** fields shown so far, also the id of the latest one */
   fieldCount: number;
   startedAt: number;
@@ -126,7 +173,9 @@ export type RunState = {
 
 export type Step = { state: RunState; events: RunEvent[] };
 
-export type CenterMark = { kind: "dot" } | { kind: "digit"; value: number } | null;
+/** What the middle shows: where to stand before the run, the number with dual task. */
+export type CenterMark =
+  { kind: "person"; widthCm: number; heightCm: number } | { kind: "digit"; value: number } | null;
 
 export type FrameField = { xCm: number; yCm: number; radiusCm: number; limb: Limb };
 
@@ -161,10 +210,47 @@ export const heightRange = (
   return min <= max ? { min, max } : null;
 };
 
-/** Sideways distances (cm from the middle) a field may have, or null when too narrow. */
-export const sideRange = (setup: CoordinationSetup, radiusCm: number): Range | null => {
-  const max = Math.min(SIDE_OFFSET_CM.max, setup.widthCm / 2 - radiusCm - EDGE_MARGIN_CM);
-  return max >= SIDE_OFFSET_CM.min ? { min: SIDE_OFFSET_CM.min, max } : null;
+/**
+ * Sideways distances (cm from the middle) a field may have: the PO's choice, cut off where
+ * the wall area ends. null when even the closest one does not fit on the wall.
+ */
+export const sideRange = (
+  setup: CoordinationSetup,
+  radiusCm: number,
+  side: { sideMinCm: number; sideMaxCm: number } = {
+    sideMinCm: DEFAULT_SIDE_CM.min,
+    sideMaxCm: DEFAULT_SIDE_CM.max,
+  },
+): Range | null => {
+  const min = Math.min(side.sideMinCm, side.sideMaxCm);
+  const max = Math.min(
+    Math.max(side.sideMinCm, side.sideMaxCm),
+    setup.widthCm / 2 - radiusCm - EDGE_MARGIN_CM,
+  );
+  return max >= min ? { min, max } : null;
+};
+
+/** A stretch of the wall area sideways, in cm from its left edge. */
+export type SideZone = { left: number; right: number };
+
+/**
+ * Where fields can reach sideways, whole circles included: one stretch on each side of the
+ * middle. The whole width when the fields do not fit.
+ */
+export const sideZones = (
+  setup: CoordinationSetup,
+  radiusCm: number,
+  side: { sideMinCm: number; sideMaxCm: number },
+): SideZone[] => {
+  const range = sideRange(setup, radiusCm, side);
+  if (!range) return [{ left: 0, right: setup.widthCm }];
+  const mid = setup.widthCm / 2;
+  const inner = Math.max(0, range.min - radiusCm);
+  const outer = range.max + radiusCm;
+  return [
+    { left: Math.max(0, mid - outer), right: mid - inner },
+    { left: mid + inner, right: Math.min(setup.widthCm, mid + outer) },
+  ];
 };
 
 const limbsUsed = (limbs: Limbs): Limb[] =>
@@ -192,6 +278,8 @@ export const defaultSettings = (): RunSettings => ({
   fieldMs: 2500,
   dualTask: false,
   durationS: 120,
+  sideMinCm: DEFAULT_SIDE_CM.min,
+  sideMaxCm: DEFAULT_SIDE_CM.max,
 });
 
 /** A number 1-9, never the one shown just before. */
@@ -226,7 +314,7 @@ export const nextField = (
   const limb = nextLimb(state.limbs, state.recentLimbs, rng);
   const side: Side = rng() < 0.5 ? "left" : "right";
   const radiusCm = state.radiusCm;
-  const sideways = sideRange(setup, radiusCm) ?? { min: 0, max: 0 };
+  const sideways = sideRange(setup, radiusCm, state) ?? { min: 0, max: 0 };
   const offset = between(rng, sideways.min, sideways.max);
   const heights = heightRange(limb, setup, radiusCm) ?? {
     min: setup.bottomAboveFloorCm + setup.heightCm / 2,
@@ -244,30 +332,60 @@ export const nextField = (
   };
 };
 
+/**
+ * A new run, showing the person figure where the customer should stand. The clock starts
+ * with `confirmPosition`, when the PO starts the run.
+ */
 export const createRun = (settings: RunSettings, now: number, rng: () => number): Step => {
   const visibleMs = clampFieldMs(settings.fieldMs);
   const pauseMs = pauseFor(visibleMs);
   const digit = settings.dualTask ? nextDigit(null, rng) : null;
+  const durationMs = clampDurationS(settings.durationS) * 1000;
   return {
     state: {
-      phase: "running",
+      phase: "positioning",
       limbs: settings.limbs,
       dualTask: settings.dualTask,
       radiusCm: SIZES_CM[settings.difficulty] / 2,
+      sideMinCm: settings.sideMinCm,
+      sideMaxCm: settings.sideMaxCm,
       visibleMs,
       pauseMs,
+      durationMs,
+      personInPlace: false,
       fieldCount: 0,
       startedAt: now,
-      endsAt: now + clampDurationS(settings.durationS) * 1000,
+      endsAt: now + durationMs,
       field: null,
       nextFieldAt: now + pauseMs,
       digit,
       recentLimbs: [],
       tally: { ...emptyTally(), digitsShown: digit === null ? 0 : 1 },
     },
-    events: ["start"],
+    events: [],
   };
 };
+
+/** The camera sees the customer on the figure. Only tells the PO; the run still waits. */
+export const markInPlace = (state: RunState): Step =>
+  state.phase !== "positioning" || state.personInPlace
+    ? { state, events: [] }
+    : { state: { ...state, personInPlace: true }, events: [] };
+
+/** The PO starts the run: the figure goes and the clock starts now. */
+export const confirmPosition = (state: RunState, now: number): Step =>
+  state.phase !== "positioning"
+    ? { state, events: [] }
+    : {
+        state: {
+          ...state,
+          phase: "running",
+          startedAt: now,
+          endsAt: now + state.durationMs,
+          nextFieldAt: now + state.pauseMs,
+        },
+        events: ["start"],
+      };
 
 /** Moves the run on to `now`: ends it, lets a field run out, or shows the next field. */
 export const tick = (
@@ -276,7 +394,7 @@ export const tick = (
   now: number,
   rng: () => number,
 ): Step => {
-  if (state.phase === "finished") return { state, events: [] };
+  if (state.phase !== "running") return { state, events: [] };
 
   // a field still up when the time is over is not counted: the customer had no fair chance
   if (now >= state.endsAt) {
@@ -380,10 +498,21 @@ export const validateSetup = (
   if (used.includes("foot") && !heightRange("foot", setup, radiusCm)) {
     problems.push("The wall area does not reach the floor for foot fields.");
   }
-  if (!sideRange(setup, radiusCm)) {
-    problems.push("The wall area is too narrow for fields out to the side.");
+  if (!sideRange(setup, radiusCm, settings)) {
+    problems.push(
+      "The wall area is too narrow for fields this far out to the side. Bring them closer in Settings.",
+    );
   }
   return problems;
+};
+
+/** The middle mark for this state: the person figure until the PO starts the run. */
+export const centerFor = (state: RunState | null, setup: CoordinationSetup): CenterMark => {
+  if (!state || state.phase === "positioning") {
+    return { kind: "person", widthCm: setup.personWidthCm, heightCm: setup.personHeightCm };
+  }
+  if (state.phase === "finished") return null;
+  return state.dualTask && state.digit !== null ? { kind: "digit", value: state.digit } : null;
 };
 
 /** What the projector should show for this state. */
@@ -399,12 +528,7 @@ export const toFrame = (
     widthCm: setup.widthCm,
     heightCm: setup.heightCm,
     bottomAboveFloorCm: setup.bottomAboveFloorCm,
-    center:
-      state.phase === "finished"
-        ? null
-        : state.dualTask && state.digit !== null
-          ? { kind: "digit", value: state.digit }
-          : { kind: "dot" },
+    center: centerFor(state, setup),
     field: field
       ? { xCm: field.xCm, yCm: field.yCm, radiusCm: field.radiusCm, limb: field.limb }
       : null,

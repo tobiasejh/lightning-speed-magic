@@ -361,6 +361,16 @@ export type CoordinationSetup = {
   heightCm: number;
   /** distance from the floor to the bottom edge of the wall area in cm */
   bottomAboveFloorCm: number;
+  /** width of the person figure that shows where to stand, in cm */
+  personWidthCm: number;
+  /** height of the person figure, in cm from the floor */
+  personHeightCm: number;
+};
+
+/** The sizes the person figure may have, in cm. */
+export const PERSON_SIZE_CM = {
+  width: { min: 20, max: 150, step: 1 },
+  height: { min: 50, max: 250, step: 1 },
 };
 
 export const defaultCoordination = (): CoordinationSetup => ({
@@ -368,6 +378,8 @@ export const defaultCoordination = (): CoordinationSetup => ({
   widthCm: 300,
   heightCm: 200,
   bottomAboveFloorCm: 0,
+  personWidthCm: 56,
+  personHeightCm: 175,
 });
 
 const clampCm = (value: unknown, min: number, max: number, fallback: number) =>
@@ -383,6 +395,18 @@ export const upgradeCoordination = (
     widthCm: clampCm(setup?.widthCm, 50, 1000, defaults.widthCm),
     heightCm: clampCm(setup?.heightCm, 50, 1000, defaults.heightCm),
     bottomAboveFloorCm: clampCm(setup?.bottomAboveFloorCm, 0, 300, defaults.bottomAboveFloorCm),
+    personWidthCm: clampCm(
+      setup?.personWidthCm,
+      PERSON_SIZE_CM.width.min,
+      PERSON_SIZE_CM.width.max,
+      defaults.personWidthCm,
+    ),
+    personHeightCm: clampCm(
+      setup?.personHeightCm,
+      PERSON_SIZE_CM.height.min,
+      PERSON_SIZE_CM.height.max,
+      defaults.personHeightCm,
+    ),
   };
 };
 
