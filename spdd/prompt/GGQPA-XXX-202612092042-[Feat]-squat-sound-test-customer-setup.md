@@ -194,7 +194,7 @@ RunState "1" *-- "1" Tally
 2. Kamera-tilpasning: `coordination-camera.ts` (uændret).
 3. Lyd: `coordination-sounds.ts`.
 4. Styring: `useCoordinationRun.ts`.
-5. Visning for PO: `CoordinationScreen.tsx`, `WallDiagram.tsx`, `CameraFieldView.tsx`.
+5. Visning for PO: `CoordinationScreen.tsx`, `CustomerBar.tsx`, `ProgramSettings.tsx`, `parts.tsx` (fælles små komponenter), `format.ts`, `WallDiagram.tsx`, `CameraFieldView.tsx` (synkroniseret efter generering, se opgave 10).
 6. Visning på væggen: `CoordinationOverlay.tsx` (uændret).
 
 ## Operations
@@ -335,6 +335,22 @@ Rækkefølgen følger afhængighederne. Hver opgave er færdig, når dens kriter
 1. Squat: om ben og krop giver ramt, før hænderne når feltet, ved 0 cm og 30 cm fra midten og ved 20 og 40 cm højde.
 2. Lydtest: om kunder kan skelne venstre, midt og højre med klinikkens højttalere, og om lydstyrken er behagelig.
 3. Resultatet skrives i `spdd/analysis/` og bruges med `/spdd-prompt-update`.
+
+### 10. Sync efter generering (9. december 2026)
+
+Skrevet tilbage i canvas efter koden (`/spdd-sync`). Afvigelserne er små, og ingen ændrer adfærd i forhold til Requirements.
+
+1. **Opgave 1**: `formatResult` tager `Omit<Tally, "answers">`, fordi den kun læser hænder, fødder og tal. Så kunne de eksisterende tests bruges uændret. `settle` og `limbsUsed` eksporteres, så squat og programtabellen kan bruge dem.
+2. **Opgave 1, følge**: håndbåndet følger nu standardpersonens højde. Et show, hvor standardpersonen er sat til andet end 175 cm, får et skaleret håndbånd (fx 160 cm giver 110-155 cm). Med standardværdien 175 cm er alt som før. Skal nævnes for Tobias, der indførte personfigurens højde.
+3. **Opgave 2**: `validateSquat` tjekker kun feltets nederste kant, regnet med at et felt aldrig kan ligge under gulvet. Et tjek af den øverste kant blev droppet, fordi `squatPosition` alligevel holder feltet inde på væggen, og teksten ville være forkert.
+4. **Opgave 7**: skærmen blev delt i flere filer for at holde `CoordinationScreen.tsx` overskuelig, og fordi lint-reglen `react-refresh/only-export-components` kræver, at hjælpefunktioner ligger uden for komponentfiler:
+   - `CustomerBar.tsx`: programvalg, kundens højde og "New customer".
+   - `ProgramSettings.tsx`: ét panel pr. program, valgt gennem en tabel `PANELS: Record<Program, …>` (samme Polymorphism som `PROGRAMS`).
+   - `parts.tsx`: `Section`, `Row`, `Choice`, `CmField`, `DiagramPanel`, flyttet fra `CoordinationScreen.tsx`.
+   - `format.ts`: `seconds` og `clampTo`.
+   - "New customer" i panellet er låst under en kørsel (også mens figuren er oppe), så et klik ikke afbryder en kunde ved en fejl.
+5. **Opgave 8**: `index.tsx` behøvede ingen ændring. Skærmen henter `run.runSetup` selv, og `setup` er stadig showets gemte opsætning, som standardpersonen redigeres i.
+6. **Verifikation**: 126 tests grønne (88 før), `tsc --noEmit` grønt, lint uden fejl i de ændrede filer, `vite build` grønt. Alle tre programmer er klikket igennem i en browser (headless Edge). Squat er kun afprøvet med unit-tests, fordi det kræver kamera. Safeguards 4 (netværk) og 5 (logning) er tjekket med grep: tomme.
 
 ## Norms
 
