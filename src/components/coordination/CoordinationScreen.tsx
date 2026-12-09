@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { LabeledRow } from "@/components/common/LabeledRow";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -28,14 +27,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { centerFor, type Direction } from "@/lib/coordination";
 import { PROGRAMS } from "@/lib/programs";
 import type { CameraTracking } from "@/components/sensing/useCameraTracking";
 import {
-  PERSON_SIZE_CM,
   type CameraConfig,
   type CoordinationSetup,
   type OutputScreen,
@@ -43,7 +40,8 @@ import {
 } from "@/lib/types";
 
 import { CameraFieldView } from "./CameraFieldView";
-import { CustomerBar } from "./CustomerBar";
+import { PersonSettings } from "./PersonSettings";
+import { ProgramBar } from "./ProgramBar";
 import { clampTo } from "./format";
 import { CmField, DiagramPanel, Row, Section } from "./parts";
 import { ProgramSettings } from "./ProgramSettings";
@@ -155,7 +153,7 @@ export function CoordinationScreen({
 
   return (
     <div className="space-y-4">
-      <CustomerBar run={run} locked={locked} />
+      <ProgramBar run={run} locked={locked} />
 
       <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)} className="space-y-4">
         <TabsList className="grid h-auto w-full grid-cols-3 gap-2 rounded-xl border border-border bg-card/60 p-1.5">
@@ -267,46 +265,7 @@ export function CoordinationScreen({
                 {cameraCalibrated ? "Recalibrate camera" : "Calibrate camera"}
               </Button>
             </Row>
-            <div className="space-y-3 border-t border-border pt-3">
-              <p className="text-sm">
-                Standard person
-                <span className="block text-xs text-muted-foreground">
-                  Used when no customer height is set. Saved with the show.
-                </span>
-              </p>
-              <LabeledRow
-                label="Width"
-                value={`${savedSetup.personWidthCm} cm`}
-                hint="The person on the wall and the box the camera watches"
-              >
-                <Slider
-                  title="Set how wide the standard person on the wall is"
-                  thumbLabel="Standard person width"
-                  value={[savedSetup.personWidthCm]}
-                  min={PERSON_SIZE_CM.width.min}
-                  max={PERSON_SIZE_CM.width.max}
-                  step={PERSON_SIZE_CM.width.step}
-                  disabled={locked}
-                  onValueChange={([v]) => {
-                    if (v !== undefined) onSetup({ personWidthCm: v });
-                  }}
-                />
-              </LabeledRow>
-              <LabeledRow label="Height" value={`${savedSetup.personHeightCm} cm`}>
-                <Slider
-                  title="Set how tall the standard person on the wall is, from the floor"
-                  thumbLabel="Standard person height"
-                  value={[savedSetup.personHeightCm]}
-                  min={PERSON_SIZE_CM.height.min}
-                  max={PERSON_SIZE_CM.height.max}
-                  step={PERSON_SIZE_CM.height.step}
-                  disabled={locked}
-                  onValueChange={([v]) => {
-                    if (v !== undefined) onSetup({ personHeightCm: v });
-                  }}
-                />
-              </LabeledRow>
-            </div>
+            <PersonSettings run={run} savedSetup={savedSetup} onSetup={onSetup} locked={locked} />
           </Section>
           <DiagramPanel>
             <WallDiagram setup={setup} className="max-h-[26rem] w-full" />
