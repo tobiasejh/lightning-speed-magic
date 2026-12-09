@@ -406,7 +406,8 @@ Tilføjet 9. december 2026 efter ønske fra kravstilleren (analysen, "Tilføjels
    - Run for lydtesten: "Listening for where the customer points…" og "The camera answers when the customer points left, right or up." Knapperne bliver mindre under overskriften "If the camera misses it".
    - Pegeområderne tegnes stiplet med navn på tegningen i Settings og på kamerabilledet.
    - Settings: teksten "The camera sees the arm: out to the left, out to the right, or up for the middle."
-8. Completion: tests for `pointAreas` (størrelse og spejling, op-området udelades ved lav væg, tallets felt holdes fri), `readPointFrame` (svar efter hold, ingen svar ved bevægelse i flere områder, ignorerer de første 150 ms, glemmer en kandidat efter en pause), `tickSound` med tidsgrænsen og `validateSound` med kamera. Manuel afprøvning i lokalet (opgave 9) afgør konstanterne.
+8. **Sync efter generering**: `pointAreas(setup, directions)` og `validatePointing(setup, directions)` tager ikke `dualTask`. Tallets felt trækkes fra i `buildPointMasks`, så tegningerne viser hele området. Konstanten `MIN_AREA_CM = 10` er tilføjet for "et område under 10 cm udelades". PO's knapper er små og står under "If the camera misses it". Piletasterne virker stadig. 142 tests grønne.
+9. Completion: tests for `pointAreas` (størrelse og spejling, op-området udelades ved lav væg, tallets felt holdes fri), `readPointFrame` (svar efter hold, ingen svar ved bevægelse i flere områder, ignorerer de første 150 ms, glemmer en kandidat efter en pause), `tickSound` med tidsgrænsen og `validateSound` med kamera. Manuel afprøvning i lokalet (opgave 9) afgør konstanterne.
 
 ## Norms
 
