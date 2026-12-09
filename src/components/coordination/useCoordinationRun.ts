@@ -2,20 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 
 import type { CameraTracking } from "@/components/sensing/useCameraTracking";
 import {
-  SIZES_CM,
   confirmPosition,
-  createRun,
-  markInPlace,
   defaultSettings,
-  heightRange,
+  emptyCustomer,
+  markInPlace,
   registerHit,
-  sideRange,
+  resolvePlacement,
+  skipField,
   stopRun,
-  tick,
   toFrame,
-  validateSetup,
+  withPlacement,
   type CoordinationFrame,
-  type Limb,
+  type CustomerProfile,
+  type Direction,
+  type Placement,
   type RunSettings,
   type RunState,
   type Step,
@@ -33,6 +33,8 @@ import {
   type PersonWatch,
 } from "@/lib/coordination-camera";
 import { CueSounds } from "@/lib/coordination-sounds";
+import { PROGRAMS, type ProgramRules } from "@/lib/programs";
+import { answerCue } from "@/lib/sound-test";
 import type { SyncMessage } from "@/lib/sync";
 import type { CameraConfig, CoordinationSetup, OutputScreen, Surface } from "@/lib/types";
 
@@ -46,6 +48,14 @@ const CAMERA_STOPPED = "The camera stopped. The result so far is shown.";
 export type CoordinationRun = {
   settings: RunSettings;
   setSettings: (patch: Partial<RunSettings>) => void;
+  /** changes this customer's profile; never saved */
+  setCustomer: (patch: Partial<CustomerProfile>) => void;
+  /** the chosen program's rules */
+  rules: ProgramRules;
+  /** this customer's figure size and where fields may come */
+  placement: Placement;
+  /** the setup with the person figure at this customer's size: for drawings and the wall */
+  runSetup: CoordinationSetup;
   /** the run in progress or the last one finished; null before the first or after a reset */
   state: RunState | null;
   /** reasons Start is not possible; empty when it is */
@@ -63,6 +73,12 @@ export type CoordinationRun = {
   stop: () => void;
   /** starts the run once the customer stands where the figure showed */
   startNow: () => void;
+  /** squat: the customer could not reach the field; it counts as not reached */
+  skip: () => void;
+  /** sound test: where the customer pointed */
+  answer: (direction: Direction) => void;
+  /** sound test: plays the sound from one direction, to check the speakers */
+  testSound: (direction: Direction) => void;
   /** forgets the result, ready for the next customer; stops a run first */
   reset: () => void;
 };
@@ -78,15 +94,12 @@ type Args = {
   onBeforeStart: () => void;
 };
 
-const limbsOf = (settings: RunSettings): Limb[] =>
-  settings.limbs === "hands" ? ["hand"] : settings.limbs === "feet" ? ["foot"] : ["hand", "foot"];
-
 /**
- * Runs the coordination program: the clock, the camera, the sounds and what the projector
- * shows. Nothing here is saved anywhere; the result lives until `reset` or the next start.
+ * Runs the chosen program: the clock, the camera, the sounds and what the projector shows.
+ * Nothing here is saved anywhere; the result and the customer's profile live until `reset`.
  */
 export function useCoordinationRun(args: Args): CoordinationRun {
-  const { setup, surfaces, outputs, camera, tracking, paired } = args;
+  const { setup: savedSetup, surfaces, outputs, camera, tracking, paired } = args;
   const [settings, setSettingsState] = useState<RunSettings>(defaultSettings);
   const [state, setState] = useState<RunState | null>(null);
   const [running, setRunning] = useState(false);
@@ -111,33 +124,43 @@ export function useCoordinationRun(args: Args): CoordinationRun {
   settingsRef.current = settings;
   const pendingStart = useRef(false);
 
+  // this customer's size on the figure; the saved setup keeps the standard person
+  const placement = useMemo(
+    () => resolvePlacement(settings.customer, savedSetup),
+    [settings.customer, savedSetup],
+  );
+  const setup = useMemo(() => withPlacement(savedSetup, placement), [savedSetup, placement]);
+  const runSetupRef = useRef(setup);
+  runSetupRef.current = setup;
+  const placementRef = useRef(placement);
+  placementRef.current = placement;
+
+  const rules = PROGRAMS[settings.program];
   const wall = surfaces.find((surface) => surface.id === setup.wallSurfaceId) ?? null;
 
   const problems = useMemo(() => {
-    const list = validateSetup(setup, settings, surfaces, camera);
+    const list = rules.validate(setup, settings, surfaces, camera, placement);
     if (paired) list.push("Disconnect the remote first.");
     // a field the camera covers with fewer cells than a hit needs can never be hit
-    if (!list.length && wall) {
-      const radiusCm = SIZES_CM[settings.difficulty] / 2;
-      const sideways = sideRange(setup, radiusCm, settings);
-      const tooSmall = limbsOf(settings).some((limb) => {
-        const heights = heightRange(limb, setup, radiusCm);
-        if (!sideways || !heights) return false;
-        const mask = buildFieldMask(camera, outputs, setup, wall.corners, {
-          xCm: setup.widthCm / 2 + sideways.min,
-          yCm: (heights.min + heights.max) / 2,
-          radiusCm,
-        });
+    if (!list.length && wall && rules.needsCamera) {
+      const tooSmall = rules.examples(setup, settings, placement).some((field) => {
+        const mask = buildFieldMask(camera, outputs, setup, wall.corners, field);
         return !mask || maskSize(mask) < HIT_MIN_CELLS;
       });
       if (tooSmall)
         list.push("Fields at this difficulty are too small for the camera in this setup.");
     }
     return list;
-  }, [setup, settings, surfaces, camera, outputs, paired, wall]);
+  }, [rules, setup, settings, surfaces, camera, outputs, paired, wall, placement]);
 
   const setSettings = useCallback(
     (patch: Partial<RunSettings>) => setSettingsState((current) => ({ ...current, ...patch })),
+    [],
+  );
+
+  const setCustomer = useCallback(
+    (patch: Partial<CustomerProfile>) =>
+      setSettingsState((current) => ({ ...current, customer: { ...current.customer, ...patch } })),
     [],
   );
 
@@ -172,15 +195,16 @@ export function useCoordinationRun(args: Args): CoordinationRun {
       const previous = stateRef.current;
       const next = step.state;
       stateRef.current = next;
-      for (const event of step.events) sounds.current?.play(event);
+      for (const event of step.events) {
+        if (event === "cue") {
+          if (next.cue) sounds.current?.playFrom(next.cue.direction);
+        } else {
+          sounds.current?.play(event);
+        }
+      }
 
-      const {
-        setup: wallSetup,
-        surfaces: list,
-        outputs: outs,
-        camera: cam,
-        tracking: cams,
-      } = latest.current;
+      const { surfaces: list, outputs: outs, camera: cam, tracking: cams } = latest.current;
+      const wallSetup = runSetupRef.current;
       const wallSurface = list.find((surface) => surface.id === wallSetup.wallSurfaceId);
       const field = next.field;
       if (field && field.id !== maskRef.current?.fieldId) {
@@ -206,7 +230,12 @@ export function useCoordinationRun(args: Args): CoordinationRun {
       if (wallSurface) post(toFrame(next, wallSetup, wallSurface));
 
       const now = performance.now();
-      if (step.events.length || next.field !== previous?.field || now - uiAt.current >= UI_MS) {
+      if (
+        step.events.length ||
+        next.field !== previous?.field ||
+        next.cue !== previous?.cue ||
+        now - uiAt.current >= UI_MS
+      ) {
         uiAt.current = now;
         setState(next);
       }
@@ -221,20 +250,31 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     maskRef.current = null;
     lastFrame.current = "null";
     const now = performance.now();
-    const { camera: cam, outputs: outs, setup: wallSetup, surfaces: list } = latest.current;
+    const { camera: cam, outputs: outs, surfaces: list } = latest.current;
+    const wallSetup = runSetupRef.current;
     const wallSurface = list.find((surface) => surface.id === wallSetup.wallSurfaceId);
     // the cells where the camera sees the person figure; without them the PO starts by hand
     const personMask = wallSurface && buildPersonMask(cam, outs, wallSetup, wallSurface.corners);
     personRef.current = personMask ? watchPerson(personMask, now) : null;
     latest.current.tracking.rebase();
-    apply(createRun(settingsRef.current, now, Math.random));
+    const settingsNow = settingsRef.current;
+    apply(
+      PROGRAMS[settingsNow.program].create(settingsNow, placementRef.current, now, Math.random),
+    );
     setRunning(true);
 
     const t = timers.current;
     t.clock = setInterval(() => {
       const current = stateRef.current;
       if (!current) return;
-      apply(tick(current, latest.current.setup, performance.now(), Math.random));
+      apply(
+        PROGRAMS[current.program].tick(
+          current,
+          runSetupRef.current,
+          performance.now(),
+          Math.random,
+        ),
+      );
     }, CLOCK_MS);
 
     // the camera's grid after every analysed frame; the first movement in the field decides it
@@ -283,7 +323,8 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     if (!sounds.current) sounds.current = new CueSounds();
     sounds.current.unlock();
     latest.current.onBeforeStart();
-    if (latest.current.tracking.stream) {
+    // the sound test does not need the camera: it is only used for the figure when it is on
+    if (latest.current.tracking.stream || !rules.needsCamera) {
       beginRun();
       return;
     }
@@ -292,7 +333,7 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     setStarting(true);
     setNotice(null);
     await latest.current.tracking.start();
-  }, [running, problems, beginRun]);
+  }, [running, problems, beginRun, rules]);
 
   useEffect(() => {
     if (!pendingStart.current) return;
@@ -329,20 +370,47 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     apply(confirmPosition(current, performance.now()));
   }, [apply]);
 
+  const skip = useCallback(() => {
+    const current = stateRef.current;
+    if (current?.phase === "running" && current.field) {
+      apply(skipField(current, performance.now()));
+    }
+  }, [apply]);
+
+  const answer = useCallback(
+    (direction: Direction) => {
+      const current = stateRef.current;
+      if (current?.phase === "running" && current.cue) {
+        apply(answerCue(current, direction, performance.now()));
+      }
+    },
+    [apply],
+  );
+
+  const testSound = useCallback((direction: Direction) => {
+    // created on the click, or the browser keeps it silent
+    if (!sounds.current) sounds.current = new CueSounds();
+    sounds.current.unlock();
+    sounds.current.playFrom(direction);
+  }, []);
+
   // without a camera the run cannot see anything: stop it and keep what it has counted
+  const needsCamera = rules.needsCamera;
   useEffect(() => {
-    if (running && !tracking.on) {
+    if (running && needsCamera && !tracking.on) {
       stop();
       setNotice(CAMERA_STOPPED);
     }
-  }, [running, tracking.on, stop]);
+  }, [running, needsCamera, tracking.on, stop]);
 
+  /** The next customer: the result and this customer's profile go; the program stays. */
   const reset = useCallback(() => {
     stop();
     finish();
     stateRef.current = null;
     setState(null);
     setNotice(null);
+    setSettingsState((current) => ({ ...current, customer: emptyCustomer() }));
   }, [stop, finish]);
 
   useEffect(
@@ -364,6 +432,10 @@ export function useCoordinationRun(args: Args): CoordinationRun {
   return {
     settings,
     setSettings,
+    setCustomer,
+    rules,
+    placement,
+    runSetup: setup,
     state,
     problems,
     running,
@@ -374,6 +446,9 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     start,
     stop,
     startNow,
+    skip,
+    answer,
+    testSound,
     reset,
   };
 }

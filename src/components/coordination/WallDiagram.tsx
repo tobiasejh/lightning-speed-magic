@@ -1,13 +1,12 @@
 import { useId } from "react";
 
 import {
-  FOOT_BAND_CM,
-  HAND_BAND_CM,
   DIGIT_CENTER_FROM_TOP_CM,
   DIGIT_CM,
   PERSON_HEAD,
   PERSON_OUTLINE,
   personScale,
+  type Band,
   type CenterMark,
   type Limb,
   type SideZone,
@@ -25,9 +24,9 @@ type Props = {
   /** the person figure or the number at the top; nothing when left out */
   center?: CenterMark;
   /** draws where hand and foot fields may appear */
-  bands?: Limb[];
+  bands?: Band[];
   /** where fields can reach sideways; the whole width when left out */
-  zones?: SideZone[];
+  zones?: SideZone[] | undefined;
   className?: string;
 };
 
@@ -143,8 +142,8 @@ export function WallDiagram({ setup, fields = [], center, bands = [], zones, cla
       />
 
       {/* where fields may appear */}
-      {bands.map((limb) => {
-        const band = limb === "hand" ? HAND_BAND_CM : FOOT_BAND_CM;
+      {bands.map((band) => {
+        const { limb } = band;
         const lo = Math.max(band.min, bottom);
         const hi = Math.min(band.max, bottom + h);
         if (lo >= hi) return null;

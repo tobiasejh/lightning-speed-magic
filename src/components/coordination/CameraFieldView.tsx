@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { CameraView } from "@/components/sensing/CameraView";
 import type { CameraTracking } from "@/components/sensing/useCameraTracking";
 import { Button } from "@/components/ui/button";
-import { FOOT_BAND_CM, HAND_BAND_CM, type Limb, type SideZone } from "@/lib/coordination";
+import type { Band, Limb, SideZone } from "@/lib/coordination";
 import { buildFieldMask, personBox, wallCmToCamera } from "@/lib/coordination-camera";
 import { GRID_H, GRID_W } from "@/lib/motion";
 import type { CameraConfig, CoordinationSetup, OutputScreen, Surface } from "@/lib/types";
@@ -21,9 +21,9 @@ type Props = {
   setup: CoordinationSetup;
   wall: Surface | null;
   /** where hand and foot fields may appear */
-  bands: Limb[];
+  bands: Band[];
   /** where fields can reach sideways; the whole width when left out */
-  zones?: SideZone[];
+  zones?: SideZone[] | undefined;
   /** the field on the wall right now */
   field: Field | null;
   /** the person figure is up: shows the box the camera watches for the customer */
@@ -110,8 +110,8 @@ export function CameraFieldView({
                   />
                 ) : null,
               )}
-            {bands.map((limb) => {
-              const band = limb === "hand" ? HAND_BAND_CM : FOOT_BAND_CM;
+            {bands.map((band) => {
+              const { limb } = band;
               const lo = Math.max(band.min, bottom);
               const hi = Math.min(band.max, bottom + h);
               if (lo >= hi) return null;
