@@ -7,10 +7,12 @@ import {
   PERSON_OUTLINE,
   personScale,
   type Band,
+  type Direction,
   type CenterMark,
   type Limb,
   type SideZone,
 } from "@/lib/coordination";
+import type { Area } from "@/lib/pointing";
 import type { CoordinationSetup } from "@/lib/types";
 
 const FIELD_COLORS = { hand: "#22d3ee", foot: "#fb923c" } as const;
@@ -27,6 +29,8 @@ type Props = {
   bands?: Band[];
   /** where fields can reach sideways; the whole width when left out */
   zones?: SideZone[] | undefined;
+  /** the sound test: where the camera looks for the arm */
+  areas?: Partial<Record<Direction, Area>>;
   className?: string;
 };
 
@@ -34,7 +38,17 @@ type Props = {
  * The measured wall area to scale, with a person in front of it, the floor and the sizes.
  * Everything is drawn in cm, so what the PO types in Setup is what they see.
  */
-export function WallDiagram({ setup, fields = [], center, bands = [], zones, className }: Props) {
+const AREA_LABELS: Record<Direction, string> = { left: "Left", middle: "Up", right: "Right" };
+
+export function WallDiagram({
+  setup,
+  fields = [],
+  center,
+  bands = [],
+  zones,
+  areas = {},
+  className,
+}: Props) {
   const glowId = useId();
   const { widthCm: w, heightCm: h, bottomAboveFloorCm: bottom } = setup;
   const top = Math.max(bottom + h, setup.personHeightCm + 15);
@@ -175,6 +189,31 @@ export function WallDiagram({ setup, fields = [], center, bands = [], zones, cla
           </g>
         );
       })}
+
+      {/* the sound test: where the camera looks for the arm */}
+      {(Object.entries(areas) as [Direction, Area][]).map(([direction, area]) => (
+        <g key={direction}>
+          <rect
+            x={x(area.left)}
+            y={y(area.top)}
+            width={area.right - area.left}
+            height={area.top - area.bottom}
+            className="fill-primary stroke-primary"
+            fillOpacity={0.08}
+            strokeOpacity={0.7}
+            strokeWidth={stroke * 0.8}
+            strokeDasharray={`${6 * unit} ${4 * unit}`}
+          />
+          <text
+            x={x(area.left) + 4 * unit}
+            y={y(area.top) + font * 1.05}
+            fontSize={font * 0.85}
+            className="fill-primary"
+          >
+            {AREA_LABELS[direction]}
+          </text>
+        </g>
+      ))}
 
       {/* a person in front of the middle: for scale, or projected as where to stand */}
       <g

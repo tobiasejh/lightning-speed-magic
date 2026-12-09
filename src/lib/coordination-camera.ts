@@ -77,7 +77,7 @@ export const wallCmToCamera = (
  * For every cell of the camera grid, 1 where the camera sees a spot of the wall area that
  * `inside` accepts. null without a calibration or with a wall area that has no shape.
  */
-const buildWallMask = (
+export const buildAreaMask = (
   camera: CameraConfig,
   outputs: OutputScreen[],
   setup: CoordinationSetup,
@@ -110,7 +110,7 @@ export const buildFieldMask = (
   field: { xCm: number; yCm: number; radiusCm: number },
 ): Uint8Array | null => {
   const reach = field.radiusCm + HIT_MARGIN_CM;
-  return buildWallMask(
+  return buildAreaMask(
     camera,
     outputs,
     setup,
@@ -135,7 +135,7 @@ export const buildPersonMask = (
   wallCorners: Pt[],
 ): Uint8Array | null => {
   const box = personBox(setup);
-  return buildWallMask(
+  return buildAreaMask(
     camera,
     outputs,
     setup,

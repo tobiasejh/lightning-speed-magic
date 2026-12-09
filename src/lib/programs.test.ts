@@ -20,7 +20,7 @@ describe("PROGRAMS", () => {
       "Squat",
       "Sound direction",
     ]);
-    expect(PROGRAM_ORDER.map((p) => PROGRAMS[p].needsCamera)).toEqual([true, true, false]);
+    expect(PROGRAM_ORDER.map((p) => PROGRAMS[p].needsCamera)).toEqual([true, true, true]);
   });
 
   it.each(PROGRAM_ORDER)("runs %s from the figure to a result", (program: Program) => {

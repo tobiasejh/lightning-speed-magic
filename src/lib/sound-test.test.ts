@@ -11,6 +11,7 @@ import {
 } from "./coordination";
 import {
   MAX_SAME_DIRECTION_IN_ROW,
+  SOUND_ANSWER_MS,
   SOUND_PAUSE_MS,
   answerCue,
   createSound,
@@ -20,7 +21,7 @@ import {
   tickSound,
   validateSound,
 } from "./sound-test";
-import { BLANK_SOURCE, type CoordinationSetup, type Surface } from "./types";
+import { BLANK_SOURCE, upgradeCamera, type CoordinationSetup, type Surface } from "./types";
 
 /** A small fixed-seed generator, so every run of the tests sees the same "chance". */
 const seeded = (seed = 1) => {
@@ -85,10 +86,12 @@ describe("tickSound", () => {
     expect(soundProgress(step.state)).toBe("Sound 1 of 10");
   });
 
-  it("waits for the answer before the next sound (L2)", () => {
+  it("waits for the answer, or the time limit, before the next sound (L2)", () => {
     const rng = seeded();
     const first = tickSound(started(settings(), rng), setup, SOUND_PAUSE_MS, rng).state;
-    expect(tickSound(first, setup, 60_000, rng)).toEqual({ state: first, events: [] });
+    // within the time limit the sound waits for the answer
+    const before = first.cue!.playedAt + SOUND_ANSWER_MS - 1;
+    expect(tickSound(first, setup, before, rng)).toEqual({ state: first, events: [] });
     const answered = answerCue(first, "left", 3000).state;
     expect(answered.cue).toBeNull();
     expect(tickSound(answered, setup, 3000 + SOUND_PAUSE_MS - 1, rng).events).toEqual([]);
@@ -211,12 +214,57 @@ describe("formatSoundResult", () => {
   });
 });
 
+const camera = {
+  ...upgradeCamera(undefined),
+  corners: [
+    { x: 0, y: 0 },
+    { x: 1, y: 0 },
+    { x: 1, y: 1 },
+    { x: 0, y: 1 },
+  ],
+};
+
 describe("validateSound", () => {
-  it("needs the wall area but not the camera (L5)", () => {
-    expect(validateSound(setup, [wall])).toEqual([]);
-    expect(validateSound({ ...setup, wallSurfaceId: null }, [wall])).toEqual([
+  it("needs the wall area and a calibrated camera to see the arm (L5)", () => {
+    expect(validateSound(setup, settings(), [wall], camera)).toEqual([]);
+    expect(validateSound({ ...setup, wallSurfaceId: null }, settings(), [wall], camera)).toEqual([
       "Choose the surface that covers the measured wall area.",
     ]);
+    expect(validateSound(setup, settings(), [wall], { ...camera, corners: null })).toEqual([
+      "Calibrate the camera first.",
+    ]);
+  });
+
+  it("needs room above the head for the middle", () => {
+    // a 175 cm figure on a 200 cm wall: the area above the head starts at 180 cm
+    expect(validateSound(setup, settings({ directions: "three" }), [wall], camera)).toEqual([]);
+    const low = { ...setup, heightCm: 185 };
+    expect(validateSound(low, settings({ directions: "three" }), [wall], camera)).toEqual([
+      "The wall area does not reach above the customer's head, so the camera cannot see Middle. Use left and right, or a taller wall area.",
+    ]);
+    expect(validateSound(low, settings({ directions: "two" }), [wall], camera)).toEqual([]);
+  });
+});
+
+describe("no answer in time (L6)", () => {
+  it("counts the sound as not right and goes on by itself", () => {
+    const rng = seeded();
+    const waiting = tickSound(
+      started(settings({ count: 3 }), rng),
+      setup,
+      SOUND_PAUSE_MS,
+      rng,
+    ).state;
+    const cue = waiting.cue!;
+    expect(tickSound(waiting, setup, cue.playedAt + SOUND_ANSWER_MS - 1, rng).state.cue).toBe(cue);
+    const late = tickSound(waiting, setup, cue.playedAt + SOUND_ANSWER_MS, rng);
+    expect(late.events).toEqual([]);
+    expect(late.state.cue).toBeNull();
+    expect(late.state.tally.noAnswer).toBe(1);
+    expect(late.state.tally.answers[cue.direction]).toEqual({ right: 0, played: 1 });
+    expect(late.state.nextFieldAt).toBe(cue.playedAt + SOUND_ANSWER_MS + SOUND_PAUSE_MS);
+    expect(formatSoundResult(late.state)).toContain("Correct 0/1 (");
+    expect(formatSoundResult(late.state)).toContain(") · No answer 1");
   });
 });
 

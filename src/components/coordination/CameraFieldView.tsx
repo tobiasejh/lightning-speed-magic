@@ -4,7 +4,8 @@ import { useMemo } from "react";
 import { CameraView } from "@/components/sensing/CameraView";
 import type { CameraTracking } from "@/components/sensing/useCameraTracking";
 import { Button } from "@/components/ui/button";
-import type { Band, Limb, SideZone } from "@/lib/coordination";
+import type { Band, Direction, Limb, SideZone } from "@/lib/coordination";
+import type { Area } from "@/lib/pointing";
 import { buildFieldMask, personBox, wallCmToCamera } from "@/lib/coordination-camera";
 import { GRID_H, GRID_W } from "@/lib/motion";
 import type { CameraConfig, CoordinationSetup, OutputScreen, Surface } from "@/lib/types";
@@ -24,6 +25,8 @@ type Props = {
   bands: Band[];
   /** where fields can reach sideways; the whole width when left out */
   zones?: SideZone[] | undefined;
+  /** the sound test: where the camera looks for the arm */
+  areas?: Partial<Record<Direction, Area>>;
   /** the field on the wall right now */
   field: Field | null;
   /** the person figure is up: shows the box the camera watches for the customer */
@@ -46,6 +49,7 @@ export function CameraFieldView({
   wall,
   bands,
   zones,
+  areas = {},
   field,
   person = false,
   personInPlace = false,
@@ -129,6 +133,17 @@ export function CameraFieldView({
                 />
               ));
             })}
+            {(Object.values(areas) as Area[]).map((area, i) => (
+              <polygon
+                key={`area-${i}`}
+                points={points(rect(area.bottom, area.top, area.left, area.right))}
+                className="fill-primary stroke-primary"
+                fillOpacity={0.1}
+                strokeDasharray="4 3"
+                strokeWidth={1}
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
             <polygon
               points={points(rect(bottom, bottom + h))}
               className="fill-none stroke-primary"

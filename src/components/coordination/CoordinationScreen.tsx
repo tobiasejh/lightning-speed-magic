@@ -122,6 +122,7 @@ export function CoordinationScreen({
   const examples = rules.examples(setup, settings, placement);
   const bands = rules.bands(settings, placement);
   const zones = rules.zones(setup, settings);
+  const areas = rules.areas(setup, settings);
 
   // what the projector shows right now, or the person figure before a run
   const liveCenter = centerFor(state, setup);
@@ -292,6 +293,7 @@ export function CoordinationScreen({
               setup={setup}
               bands={bands}
               zones={zones}
+              areas={areas}
               fields={examples}
               center={settings.dualTask ? { kind: "digit", value: 7 } : null}
               className="max-h-[26rem] w-full"
@@ -350,7 +352,11 @@ export function CoordinationScreen({
               {answering && (
                 <div className="space-y-2 rounded-lg border border-primary/40 bg-primary/10 p-3">
                   <p className="text-sm font-medium">
-                    {waiting ? "Where did the customer point?" : "Listen…"}
+                    {waiting ? "Listening for where the customer points…" : "Next sound coming…"}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    The camera answers when the customer points left, right or up. If the camera
+                    misses it:
                   </p>
                   <div
                     className="grid gap-2"
@@ -359,11 +365,12 @@ export function CoordinationScreen({
                     {answers.map(({ direction, label, icon: Icon }) => (
                       <Button
                         key={direction}
-                        className="h-14 text-base"
+                        size="sm"
+                        variant="secondary"
                         disabled={!waiting}
                         onClick={() => run.answer(direction)}
                       >
-                        <Icon className="size-5" /> {label}
+                        <Icon className="size-4" /> {label}
                       </Button>
                     ))}
                   </div>
@@ -400,7 +407,7 @@ export function CoordinationScreen({
               )}
               <p className="text-xs text-muted-foreground">
                 {settings.program === "sound"
-                  ? "Press the direction the customer points to. Nothing is said about right or wrong."
+                  ? "No need to touch the computer: the camera sees the arm. Nothing is said about right or wrong."
                   : settings.program === "squat"
                     ? "No time limit: the field stays until it is reached. Skip it if the customer cannot reach it."
                     : "Watch that the customer keeps looking straight ahead."}
@@ -417,6 +424,7 @@ export function CoordinationScreen({
                   wall={wall}
                   bands={bands}
                   zones={zones}
+                  areas={areas}
                   field={state?.field ?? null}
                   person={positioning}
                   personInPlace={inPlace}

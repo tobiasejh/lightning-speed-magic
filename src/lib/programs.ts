@@ -1,6 +1,7 @@
 import {
   SIZES_CM,
   createRun,
+  directionsOf,
   formatClock,
   formatResult,
   limbsUsed,
@@ -9,6 +10,7 @@ import {
   tick,
   validateSetup,
   type Band,
+  type Direction,
   type FrameField,
   type Placement,
   type Program,
@@ -32,6 +34,7 @@ import {
   tickSquat,
   validateSquat,
 } from "./squat";
+import { pointAreas, type Area } from "./pointing";
 import type { CameraConfig, CoordinationSetup, Surface } from "./types";
 
 /**
@@ -46,6 +49,10 @@ export type ProgramRules = {
   hint: string;
   /** the run needs the camera: without it nothing can be hit */
   needsCamera: boolean;
+  /** the customer answers by pointing, which the camera sees in the pointing areas */
+  pointing: boolean;
+  /** the pointing areas to draw; empty when the program has none */
+  areas: (setup: CoordinationSetup, settings: RunSettings) => Partial<Record<Direction, Area>>;
   /** a new run with the person figure up */
   create: (settings: RunSettings, placement: Placement, now: number, rng: () => number) => Step;
   /** moves the run on to `now` */
@@ -74,6 +81,8 @@ const reach: ProgramRules = {
   label: "Coordination",
   hint: "Fields out to the sides for hands and feet while the customer looks ahead",
   needsCamera: true,
+  pointing: false,
+  areas: () => ({}),
   create: (settings, placement, now, rng) => createRun(settings, now, rng, placement),
   tick,
   validate: (setup, settings, surfaces, camera, placement) =>
@@ -93,6 +102,8 @@ const squat: ProgramRules = {
   label: "Squat",
   hint: "A field down by the feet to reach with the hands. Movement, not reaction time",
   needsCamera: true,
+  pointing: false,
+  areas: () => ({}),
   create: createSquat,
   tick: tickSquat,
   validate: validateSquat,
@@ -105,11 +116,13 @@ const squat: ProgramRules = {
 
 const sound: ProgramRules = {
   label: "Sound direction",
-  hint: "A sound from one side; the customer points to where it came from",
-  needsCamera: false,
+  hint: "A sound from one side; the customer points to it and the camera sees the arm",
+  needsCamera: true,
+  pointing: true,
+  areas: (setup, settings) => pointAreas(setup, directionsOf(settings.sound.directions)),
   create: createSound,
   tick: tickSound,
-  validate: (setup, _settings, surfaces) => validateSound(setup, surfaces),
+  validate: (setup, settings, surfaces, camera) => validateSound(setup, settings, surfaces, camera),
   examples: () => [],
   bands: () => [],
   zones: () => undefined,

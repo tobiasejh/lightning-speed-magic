@@ -4,6 +4,7 @@ import type { CameraTracking } from "@/components/sensing/useCameraTracking";
 import {
   confirmPosition,
   defaultSettings,
+  directionsOf,
   emptyCustomer,
   markInPlace,
   registerHit,
@@ -33,6 +34,13 @@ import {
   type PersonWatch,
 } from "@/lib/coordination-camera";
 import { CueSounds } from "@/lib/coordination-sounds";
+import {
+  POINT_MIN_CELLS,
+  buildPointMasks,
+  readPointFrame,
+  watchPointing,
+  type PointWatch,
+} from "@/lib/pointing";
 import { PROGRAMS, type ProgramRules } from "@/lib/programs";
 import { answerCue } from "@/lib/sound-test";
 import type { SyncMessage } from "@/lib/sync";
@@ -110,6 +118,9 @@ export function useCoordinationRun(args: Args): CoordinationRun {
   const stateRef = useRef<RunState | null>(null);
   const maskRef = useRef<FieldWatch | null>(null);
   const personRef = useRef<PersonWatch | null>(null);
+  // the sound test: the cells of each pointing area, and the sound being answered
+  const pointMasksRef = useRef<Partial<Record<Direction, Uint8Array>> | null>(null);
+  const pointRef = useRef<PointWatch | null>(null);
   const lastFrame = useRef<string>("null");
   const uiAt = useRef(0);
   const timers = useRef<{
@@ -149,6 +160,20 @@ export function useCoordinationRun(args: Args): CoordinationRun {
       });
       if (tooSmall)
         list.push("Fields at this difficulty are too small for the camera in this setup.");
+      if (rules.pointing) {
+        const masks = buildPointMasks(
+          camera,
+          outputs,
+          setup,
+          wall.corners,
+          directionsOf(settings.sound.directions),
+          settings.dualTask,
+        );
+        const masksList = masks ? Object.values(masks) : [];
+        if (!masks || masksList.some((mask) => maskSize(mask) < POINT_MIN_CELLS)) {
+          list.push("The camera sees too little of the pointing areas in this setup.");
+        }
+      }
     }
     return list;
   }, [rules, setup, settings, surfaces, camera, outputs, paired, wall, placement]);
@@ -183,6 +208,8 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     timers.current = { clock: null, unsubscribe: null, unlisten: null };
     maskRef.current = null;
     personRef.current = null;
+    pointMasksRef.current = null;
+    pointRef.current = null;
     pendingStart.current = false;
     post(null);
     setRunning(false);
@@ -221,6 +248,14 @@ export function useCoordinationRun(args: Args): CoordinationRun {
       } else if (!field) {
         maskRef.current = null;
       }
+      // a new sound: the customer at rest becomes the background, then the arm is looked for
+      const cue = next.cue;
+      if (cue && cue.id !== pointRef.current?.cueId) {
+        pointRef.current = watchPointing(cue.id, performance.now());
+        cams.rebase();
+      } else if (!cue) {
+        pointRef.current = null;
+      }
 
       if (next.phase === "finished") {
         setState(next);
@@ -258,6 +293,18 @@ export function useCoordinationRun(args: Args): CoordinationRun {
     personRef.current = personMask ? watchPerson(personMask, now) : null;
     latest.current.tracking.rebase();
     const settingsNow = settingsRef.current;
+    pointMasksRef.current =
+      PROGRAMS[settingsNow.program].pointing && wallSurface
+        ? buildPointMasks(
+            cam,
+            outs,
+            wallSetup,
+            wallSurface.corners,
+            directionsOf(settingsNow.sound.directions),
+            settingsNow.dualTask,
+          )
+        : null;
+    pointRef.current = null;
     apply(
       PROGRAMS[settingsNow.program].create(settingsNow, placementRef.current, now, Math.random),
     );
@@ -292,6 +339,14 @@ export function useCoordinationRun(args: Args): CoordinationRun {
           latest.current.tracking.rebase();
           apply(markInPlace(current));
         }
+        return;
+      }
+      const point = pointRef.current;
+      const masks = pointMasksRef.current;
+      if (current?.cue && point && masks && point.cueId === current.cue.id) {
+        const read = readPointFrame(point, masks, cells, now);
+        pointRef.current = read.watch;
+        if (read.direction) apply(answerCue(current, read.direction, now));
         return;
       }
       const field = maskRef.current;

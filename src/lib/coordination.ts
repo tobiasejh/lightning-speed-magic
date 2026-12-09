@@ -217,6 +217,8 @@ export type Tally = {
   digitsShown: number;
   /** the sound test: answers per direction the sound came from */
   answers: Record<Direction, Answers>;
+  /** sound test: sounds the customer did not point to in time */
+  noAnswer: number;
   /** squat: fields reached per level */
   levels: Record<SquatLevel, { hit: number; shown: number }>;
 };
@@ -426,6 +428,7 @@ const emptyTally = (): Tally => ({
     middle: { right: 0, played: 0 },
     right: { right: 0, played: 0 },
   },
+  noAnswer: 0,
   levels: { feet: { hit: 0, shown: 0 }, shoulders: { hit: 0, shown: 0 } },
 });
 
@@ -788,7 +791,10 @@ export const toFrame = (
 };
 
 /** The result as the PO reads it, such as "Hands 5/5 · Feet 2/5 · Numbers shown 10". */
-export const formatResult = (tally: Omit<Tally, "answers" | "levels">, state: RunState): string => {
+export const formatResult = (
+  tally: Pick<Tally, "handsHit" | "handsShown" | "feetHit" | "feetShown" | "digitsShown">,
+  state: RunState,
+): string => {
   const used = limbsUsed(state.limbs);
   const parts: string[] = [];
   if (used.includes("hand")) parts.push(`Hands ${tally.handsHit}/${tally.handsShown}`);

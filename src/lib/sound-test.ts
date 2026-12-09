@@ -1,5 +1,7 @@
 import {
   createRun,
+  directionsOf,
+  validateWallAndCamera,
   nextDigit,
   type Direction,
   type Placement,
@@ -7,7 +9,8 @@ import {
   type RunState,
   type Step,
 } from "./coordination";
-import type { CoordinationSetup, Surface } from "./types";
+import { validatePointing } from "./pointing";
+import type { CameraConfig, CoordinationSetup, Surface } from "./types";
 
 /*
  * The sound test: a short sound from the left, the middle or the right, and the customer
@@ -24,6 +27,8 @@ export const SOUND_COUNT = { min: 3, max: 30, step: 1 };
 export const SOUND_PAUSE_MS = 1500;
 /** The same direction comes at most this many times in a row, so it cannot be guessed. */
 export const MAX_SAME_DIRECTION_IN_ROW = 2;
+/** A sound the customer has not pointed to after this long counts as no answer, in ms. */
+export const SOUND_ANSWER_MS = 5000;
 
 const DIRECTION_ORDER: Direction[] = ["left", "middle", "right"];
 const DIRECTION_LABEL: Record<Direction, string> = {
@@ -78,9 +83,29 @@ export const tickSound = (
   now: number,
   rng: () => number,
 ): Step => {
-  if (state.phase !== "running" || state.cue || now < state.nextFieldAt) {
-    return { state, events: [] };
+  if (state.phase !== "running") return { state, events: [] };
+  const { cue } = state;
+  // no pointing in time: counted as not right, and the test goes on by itself
+  if (cue && now >= cue.playedAt + SOUND_ANSWER_MS) {
+    const before = state.tally.answers[cue.direction];
+    return {
+      state: {
+        ...state,
+        cue: null,
+        nextFieldAt: now + state.pauseMs,
+        tally: {
+          ...state.tally,
+          noAnswer: state.tally.noAnswer + 1,
+          answers: {
+            ...state.tally.answers,
+            [cue.direction]: { ...before, played: before.played + 1 },
+          },
+        },
+      },
+      events: [],
+    };
   }
+  if (cue || now < state.nextFieldAt) return { state, events: [] };
   if (state.fieldCount >= state.targetCount) {
     return { state: { ...state, phase: "finished" }, events: ["end"] };
   }
@@ -130,11 +155,16 @@ export const answerCue = (state: RunState, direction: Direction, now: number): S
   };
 };
 
-/** Reasons the sound test cannot start. It does not need the camera, only the wall area. */
-export const validateSound = (setup: CoordinationSetup, surfaces: Surface[]): string[] =>
-  surfaces.some((surface) => surface.id === setup.wallSurfaceId)
-    ? []
-    : ["Choose the surface that covers the measured wall area."];
+/** Reasons the sound test cannot start: the camera must see the arm in every chosen direction. */
+export const validateSound = (
+  setup: CoordinationSetup,
+  settings: RunSettings,
+  surfaces: Surface[],
+  camera: CameraConfig,
+): string[] => [
+  ...validateWallAndCamera(setup, surfaces, camera),
+  ...validatePointing(setup, directionsOf(settings.sound.directions)),
+];
 
 /** The result, such as "Correct 8/10 (Left 4/5 · Right 4/5) · Numbers shown 10". */
 export const formatSoundResult = (state: RunState): string => {
@@ -144,6 +174,7 @@ export const formatSoundResult = (state: RunState): string => {
   const played = used.reduce((sum, d) => sum + answers[d].played, 0);
   const each = used.map((d) => `${DIRECTION_LABEL[d]} ${answers[d].right}/${answers[d].played}`);
   const parts = [`Correct ${right}/${played} (${each.join(" · ")})`];
+  if (state.tally.noAnswer) parts.push(`No answer ${state.tally.noAnswer}`);
   if (state.dualTask) parts.push(`Numbers shown ${state.tally.digitsShown}`);
   return parts.join(" · ");
 };
