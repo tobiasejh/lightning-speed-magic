@@ -557,12 +557,13 @@ describe("customer profile", () => {
       widthCm: 50,
       handCm: handBandFor(160),
       footCm: FOOT_BAND_CM,
+      shoulderCm: 130,
     });
   });
 
   it("grows the figure's width with the height and keeps the PO's own heights", () => {
     const placement = resolvePlacement(
-      { heightCm: 200, handCm: { min: 100, max: 150 }, footCm: null },
+      { heightCm: 200, handCm: { min: 100, max: 150 }, footCm: null, shoulderCm: null },
       setup(),
     );
     expect(placement).toEqual({
@@ -570,6 +571,7 @@ describe("customer profile", () => {
       widthCm: 64,
       handCm: { min: 100, max: 150 },
       footCm: FOOT_BAND_CM,
+      shoulderCm: 165,
     });
   });
 
@@ -591,7 +593,7 @@ describe("customer profile", () => {
 
   it("puts fields within the PO's own hand heights", () => {
     const placement = resolvePlacement(
-      { heightCm: null, handCm: { min: 90, max: 100 }, footCm: null },
+      { heightCm: null, handCm: { min: 90, max: 100 }, footCm: null, shoulderCm: null },
       setup(),
     );
     const rng = seeded(5);
@@ -610,7 +612,7 @@ describe("customer profile", () => {
 
   it("names the PO's own hand heights when the wall does not reach them", () => {
     const placement = resolvePlacement(
-      { heightCm: null, handCm: { min: 190, max: 220 }, footCm: null },
+      { heightCm: null, handCm: { min: 190, max: 220 }, footCm: null, shoulderCm: null },
       setup(),
     );
     expect(

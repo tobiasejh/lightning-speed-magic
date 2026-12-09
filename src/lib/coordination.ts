@@ -140,6 +140,8 @@ export type CustomerProfile = {
   heightCm: number | null;
   handCm: Range | null;
   footCm: Range | null;
+  /** squat fields up high: the middle of the field above the floor, in cm */
+  shoulderCm: number | null;
 };
 
 /** The customer profile worked out: the person figure's size and where fields may come. */
@@ -148,7 +150,13 @@ export type Placement = {
   widthCm: number;
   handCm: Range;
   footCm: Range;
+  shoulderCm: number;
 };
+
+/** Where a squat field is: down by the feet, or up at shoulder height. */
+export type SquatLevel = "feet" | "shoulders";
+/** Squat fields only by the feet, or by the feet and at shoulder height in a mix. */
+export type SquatLevels = "feet" | "both";
 
 export type SquatSettings = {
   /** how many squats */
@@ -159,6 +167,7 @@ export type SquatSettings = {
   sideCm: number;
   /** time to stand up again before the next field, in ms */
   restMs: number;
+  levels: SquatLevels;
 };
 
 export type SoundSettings = {
@@ -196,6 +205,8 @@ export type Field = {
   radiusCm: number;
   shownAt: number;
   expiresAt: number;
+  /** squat fields only: by the feet or at shoulder height */
+  level?: SquatLevel;
 };
 
 export type Tally = {
@@ -206,6 +217,8 @@ export type Tally = {
   digitsShown: number;
   /** the sound test: answers per direction the sound came from */
   answers: Record<Direction, Answers>;
+  /** squat: fields reached per level */
+  levels: Record<SquatLevel, { hit: number; shown: number }>;
 };
 
 /** A sound in the sound test, waiting for the PO to say where the customer pointed. */
@@ -221,6 +234,10 @@ export type RunState = {
   targetCount: number;
   squatHeightCm: number;
   squatSideCm: number;
+  squatLevels: SquatLevels;
+  shoulderCm: number;
+  /** the latest squat levels, newest last */
+  recentLevels: SquatLevel[];
   /** the sound waiting for an answer */
   cue: Cue | null;
   /** the directions sounds may come from */
@@ -280,6 +297,7 @@ export const emptyCustomer = (): CustomerProfile => ({
   heightCm: null,
   handCm: null,
   footCm: null,
+  shoulderCm: null,
 });
 
 /** The hand heights for a customer of this height: HAND_BAND_CM scaled, to the nearest 5 cm. */
@@ -289,12 +307,16 @@ export const handBandFor = (heightCm: number): Range => {
   return { min: to5(HAND_BAND_CM.min), max: to5(HAND_BAND_CM.max) };
 };
 
+/** Shoulder height for a customer of this height: 82 % of it, to the nearest 5 cm. */
+export const shoulderFor = (heightCm: number): number => Math.round((heightCm * 0.82) / 5) * 5;
+
 /** A person of PERSON_HEIGHT_CM with the default heights: what the program used before profiles. */
 export const DEFAULT_PLACEMENT: Placement = {
   heightCm: PERSON_HEIGHT_CM,
   widthCm: PERSON_WIDTH_CM,
   handCm: HAND_BAND_CM,
   footCm: FOOT_BAND_CM,
+  shoulderCm: shoulderFor(PERSON_HEIGHT_CM),
 };
 
 /**
@@ -312,6 +334,7 @@ export const resolvePlacement = (
     widthCm: Math.max(PERSON_SIZE_CM.width.min, Math.min(PERSON_SIZE_CM.width.max, width)),
     handCm: customer.handCm ?? handBandFor(heightCm),
     footCm: customer.footCm ?? FOOT_BAND_CM,
+    shoulderCm: customer.shoulderCm ?? shoulderFor(heightCm),
   };
 };
 
@@ -403,6 +426,7 @@ const emptyTally = (): Tally => ({
     middle: { right: 0, played: 0 },
     right: { right: 0, played: 0 },
   },
+  levels: { feet: { hit: 0, shown: 0 }, shoulders: { hit: 0, shown: 0 } },
 });
 
 /** Counts the current field as shown, and as hit when `hit`. */
@@ -411,13 +435,27 @@ export const settle = (tally: Tally, limb: Limb, hit: boolean): Tally =>
     ? { ...tally, handsShown: tally.handsShown + 1, handsHit: tally.handsHit + (hit ? 1 : 0) }
     : { ...tally, feetShown: tally.feetShown + 1, feetHit: tally.feetHit + (hit ? 1 : 0) };
 
+/** Counts a field as `settle` does, and per squat level when it has one. */
+export const settleField = (tally: Tally, field: Field, hit: boolean): Tally => {
+  const counted = settle(tally, field.limb, hit);
+  if (!field.level) return counted;
+  const before = tally.levels[field.level];
+  return {
+    ...counted,
+    levels: {
+      ...tally.levels,
+      [field.level]: { hit: before.hit + (hit ? 1 : 0), shown: before.shown + 1 },
+    },
+  };
+};
+
 // ----- Rules -----
 
 export const defaultSettings = (): RunSettings => ({
   program: "reach",
   customer: emptyCustomer(),
   // squat and sound defaults live here so the rules modules can import this one, not each other
-  squat: { reps: 10, heightCm: 20, sideCm: 30, restMs: 3000 },
+  squat: { reps: 10, heightCm: 20, sideCm: 30, restMs: 3000, levels: "feet" },
   sound: { count: 10, directions: "two" },
   limbs: "both",
   difficulty: "normal",
@@ -501,6 +539,9 @@ export const createRun = (
       targetCount: 0,
       squatHeightCm: settings.squat.heightCm,
       squatSideCm: settings.squat.sideCm,
+      squatLevels: settings.squat.levels,
+      shoulderCm: placement.shoulderCm,
+      recentLevels: [],
       cue: null,
       directions: directionsOf(settings.sound.directions),
       recentDirections: [],
@@ -568,7 +609,7 @@ export const tick = (
         ...state,
         field: null,
         nextFieldAt: now + state.pauseMs,
-        tally: settle(state.tally, field.limb, false),
+        tally: settleField(state.tally, field, false),
       },
       events: ["miss"],
     };
@@ -621,7 +662,7 @@ export const registerHit = (state: RunState, now: number): Step => {
       ...state,
       field: null,
       nextFieldAt: now + state.pauseMs,
-      tally: settle(state.tally, field.limb, true),
+      tally: settleField(state.tally, field, true),
     },
     events: ["hit"],
   };
@@ -645,7 +686,7 @@ export const skipField = (state: RunState, now: number): Step => {
       ...state,
       field: null,
       nextFieldAt: now + state.pauseMs,
-      tally: settle(state.tally, field.limb, false),
+      tally: settleField(state.tally, field, false),
     },
     events: ["miss"],
   };
@@ -747,7 +788,7 @@ export const toFrame = (
 };
 
 /** The result as the PO reads it, such as "Hands 5/5 · Feet 2/5 · Numbers shown 10". */
-export const formatResult = (tally: Omit<Tally, "answers">, state: RunState): string => {
+export const formatResult = (tally: Omit<Tally, "answers" | "levels">, state: RunState): string => {
   const used = limbsUsed(state.limbs);
   const parts: string[] = [];
   if (used.includes("hand")) parts.push(`Hands ${tally.handsHit}/${tally.handsShown}`);

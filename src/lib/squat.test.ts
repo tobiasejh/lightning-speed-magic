@@ -8,6 +8,7 @@ import {
   confirmPosition,
   defaultSettings,
   registerHit,
+  shoulderFor,
   skipField,
   toFrame,
   type RunSettings,
@@ -16,6 +17,7 @@ import {
 import {
   createSquat,
   formatSquatResult,
+  nextLevel,
   squatExamples,
   squatPosition,
   squatProgress,
@@ -207,5 +209,80 @@ describe("squatExamples", () => {
   it("draws both sides, or one field between the feet", () => {
     expect(squatExamples(setup(), settings({ sideCm: 30 })).map((f) => f.xCm)).toEqual([120, 180]);
     expect(squatExamples(setup(), settings({ sideCm: 0 })).map((f) => f.xCm)).toEqual([150]);
+  });
+});
+
+describe("squat fields at shoulder height (task 11)", () => {
+  it("puts the shoulders at 82 % of the height, to 5 cm", () => {
+    expect(shoulderFor(175)).toBe(145);
+    expect(shoulderFor(160)).toBe(130);
+    expect(DEFAULT_PLACEMENT.shoulderCm).toBe(145);
+  });
+
+  it("stays by the feet unless both levels are chosen, and never three alike", () => {
+    expect(nextLevel("feet", ["feet", "feet"], () => 0.9)).toBe("feet");
+    expect(nextLevel("both", ["feet", "feet"], () => 0.1)).toBe("shoulders");
+    expect(nextLevel("both", ["shoulders", "shoulders"], () => 0.9)).toBe("feet");
+    expect(nextLevel("both", ["feet", "shoulders"], () => 0.9)).toBe("shoulders");
+  });
+
+  it("mixes fields by the feet and at shoulder height and counts each", () => {
+    let chance = 7;
+    const mixed = () => {
+      chance = (chance * 9301 + 49297) % 233280;
+      return chance / 233280;
+    };
+    let state = confirmPosition(
+      createSquat(settings({ reps: 20, levels: "both" }), DEFAULT_PLACEMENT, 0, mixed).state,
+      0,
+    ).state;
+    const heights = new Set<number>();
+    const seen: string[] = [];
+    for (let now = 0; state.phase === "running" && now < 600_000; now += 100) {
+      state = tickSquat(state, setup(), now, mixed).state;
+      if (state.field) {
+        heights.add(state.field.yCm);
+        seen.push(state.field.level ?? "none");
+        // reach the shoulder fields, skip the ones by the feet
+        state =
+          state.field.level === "shoulders"
+            ? registerHit(state, now + SETTLE_MS).state
+            : skipField(state, now).state;
+      }
+    }
+    expect(heights).toEqual(new Set([20, 145]));
+    for (let i = 2; i < seen.length; i++) {
+      expect(seen[i] === seen[i - 1] && seen[i] === seen[i - 2]).toBe(false);
+    }
+    const { feet, shoulders } = state.tally.levels;
+    expect(feet.shown + shoulders.shown).toBe(20);
+    expect(feet.hit).toBe(0);
+    expect(shoulders.hit).toBe(shoulders.shown);
+    expect(formatSquatResult(state)).toBe(
+      `Squats reached ${shoulders.shown}/20 (Feet 0/${feet.shown} · Shoulders ${shoulders.shown}/${shoulders.shown})`,
+    );
+  });
+
+  it("only says the levels in the result when both are used", () => {
+    const state = started(settings({ reps: 10 }));
+    expect(formatSquatResult(state)).toBe("Squats reached 0/0");
+  });
+
+  it("needs the wall area up to shoulder height when both are used", () => {
+    const low = setup({ heightCm: 150 });
+    expect(validateSquat(low, settings({ levels: "feet" }), [wall], camera)).toEqual([]);
+    expect(validateSquat(low, settings({ levels: "both" }), [wall], camera)).toEqual([
+      "The wall area does not reach up to shoulder height (145 cm).",
+    ]);
+  });
+
+  it("draws the shoulder fields too", () => {
+    const fields = squatExamples(setup(), settings({ levels: "both" }), DEFAULT_PLACEMENT);
+    expect(fields.map((f) => [f.xCm, f.yCm])).toEqual([
+      [120, 20],
+      [180, 20],
+      [120, 145],
+      [180, 145],
+    ]);
   });
 });

@@ -22,9 +22,16 @@ import {
   type Limbs,
   type Program,
   type Range,
+  type SquatLevels,
 } from "@/lib/coordination";
 import { SOUND_COUNT } from "@/lib/sound-test";
-import { SQUAT_HEIGHT_CM, SQUAT_REPS, SQUAT_REST_MS, SQUAT_SIDE_CM } from "@/lib/squat";
+import {
+  SHOULDER_LIMITS_CM,
+  SQUAT_HEIGHT_CM,
+  SQUAT_REPS,
+  SQUAT_REST_MS,
+  SQUAT_SIDE_CM,
+} from "@/lib/squat";
 import type { CoordinationSetup } from "@/lib/types";
 
 import { seconds } from "./format";
@@ -48,6 +55,11 @@ const DIFFICULTIES: { value: Difficulty; label: string }[] = [
 const DIRECTION_SETS: { value: DirectionSet; label: string }[] = [
   { value: "two", label: "Left and right" },
   { value: "three", label: "Left, middle and right" },
+];
+
+const SQUAT_LEVELS: { value: SquatLevels; label: string }[] = [
+  { value: "feet", label: "By the feet" },
+  { value: "both", label: "Feet and shoulders" },
 ];
 
 const DIRECTION_LABELS: Record<Direction, string> = {
@@ -234,17 +246,65 @@ function ReachSettings({ run, setup, locked }: PanelProps) {
 }
 
 function SquatSettings({ run, setup, locked }: PanelProps) {
-  const { settings, setSettings } = run;
+  const { settings, setSettings, setCustomer, placement } = run;
   const squat = settings.squat;
   const setSquat = (patch: Partial<typeof squat>) => setSettings({ squat: { ...squat, ...patch } });
+  const customShoulder = settings.customer.shoulderCm !== null;
   return (
     <>
-      <DifficultyRow
-        run={run}
-        setup={setup}
-        locked={locked}
-        hint="Size of the blue field by the feet"
-      />
+      <Row
+        label="Fields"
+        hint={
+          squat.levels === "both"
+            ? "By the feet and at shoulder height, mixed by chance"
+            : "Only down by the feet"
+        }
+      >
+        <Choice
+          label="Where the fields come"
+          value={squat.levels}
+          options={SQUAT_LEVELS}
+          disabled={locked}
+          onChange={(levels) => setSquat({ levels })}
+        />
+      </Row>
+      {squat.levels === "both" && (
+        <LabeledRow
+          label="Shoulder height"
+          value={`${placement.shoulderCm} cm above the floor`}
+          hint={
+            customShoulder
+              ? "Set by you for this customer. Not saved."
+              : "From the customer's height. Move it to suit this customer."
+          }
+        >
+          <div className="flex items-center gap-2">
+            <Slider
+              title="Set how high the fields at shoulder height come"
+              thumbLabel="Shoulder height"
+              value={[placement.shoulderCm]}
+              min={SHOULDER_LIMITS_CM.min}
+              max={SHOULDER_LIMITS_CM.max}
+              step={SHOULDER_LIMITS_CM.step}
+              disabled={locked}
+              onValueChange={([v]) => {
+                if (v !== undefined) setCustomer({ shoulderCm: v });
+              }}
+            />
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-xs"
+              disabled={locked || !customShoulder}
+              title="Back to what the customer's height gives"
+              onClick={() => setCustomer({ shoulderCm: null })}
+            >
+              Reset
+            </Button>
+          </div>
+        </LabeledRow>
+      )}
+      <DifficultyRow run={run} setup={setup} locked={locked} hint="Size of the blue field" />
       <LabeledRow label="Squats" value={String(squat.reps)}>
         <Slider
           title="Set how many squats the run has"

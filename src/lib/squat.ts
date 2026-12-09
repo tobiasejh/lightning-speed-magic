@@ -1,5 +1,7 @@
 import {
+  DEFAULT_PLACEMENT,
   EDGE_MARGIN_CM,
+  MAX_SAME_LIMB_IN_ROW,
   SIZES_CM,
   createRun,
   nextDigit,
@@ -9,6 +11,8 @@ import {
   type RunSettings,
   type RunState,
   type Side,
+  type SquatLevel,
+  type SquatLevels,
   type Step,
 } from "./coordination";
 import type { CameraConfig, CoordinationSetup, Surface } from "./types";
@@ -29,6 +33,30 @@ export const SQUAT_HEIGHT_CM = { min: 10, max: 120, step: 5 };
 export const SQUAT_SIDE_CM = { min: 0, max: 100, step: 5 };
 /** Time to stand up again before the next field, in ms. */
 export const SQUAT_REST_MS = { min: 1000, max: 10000, step: 500 };
+/** The ends of the shoulder height slider, in cm above the floor. */
+export const SHOULDER_LIMITS_CM = { min: 80, max: 200, step: 5 };
+
+/**
+ * The level of the next squat field. With both, chance decides, so the customer cannot
+ * know whether to go down or reach up, but never more than MAX_SAME_LIMB_IN_ROW alike.
+ */
+export const nextLevel = (
+  levels: SquatLevels,
+  recent: SquatLevel[],
+  rng: () => number,
+): SquatLevel => {
+  if (levels === "feet") return "feet";
+  const last = recent.slice(-MAX_SAME_LIMB_IN_ROW);
+  if (last.length === MAX_SAME_LIMB_IN_ROW && last.every((level) => level === last[0])) {
+    return last[0] === "feet" ? "shoulders" : "feet";
+  }
+  return rng() < 0.5 ? "feet" : "shoulders";
+};
+
+const LEVELS_USED: Record<SquatLevels, SquatLevel[]> = {
+  feet: ["feet"],
+  both: ["feet", "shoulders"],
+};
 
 const clamp = (value: number, range: { min: number; max: number }) =>
   Math.max(range.min, Math.min(range.max, Number.isFinite(value) ? value : range.min));
@@ -97,9 +125,13 @@ export const tickSquat = (
     return { state: { ...state, phase: "finished" }, events: ["end"] };
   }
   const fieldCount = state.fieldCount + 1;
+  const level = nextLevel(state.squatLevels, state.recentLevels, rng);
   const spot = squatPosition(
     setup,
-    { heightCm: state.squatHeightCm, sideCm: state.squatSideCm },
+    {
+      heightCm: level === "feet" ? state.squatHeightCm : state.shoulderCm,
+      sideCm: state.squatSideCm,
+    },
     state.radiusCm,
     fieldCount,
   );
@@ -118,7 +150,9 @@ export const tickSquat = (
         radiusCm: state.radiusCm,
         shownAt: now,
         expiresAt: Infinity,
+        level,
       },
+      recentLevels: [...state.recentLevels, level].slice(-MAX_SAME_LIMB_IN_ROW),
       digit: newDigit ? nextDigit(state.digit, rng) : state.digit,
       tally: newDigit ? { ...state.tally, digitsShown: state.tally.digitsShown + 1 } : state.tally,
     },
@@ -132,6 +166,7 @@ export const validateSquat = (
   settings: RunSettings,
   surfaces: Surface[],
   camera: CameraConfig,
+  placement: Placement = DEFAULT_PLACEMENT,
 ): string[] => {
   const problems = validateWallAndCamera(setup, surfaces, camera);
   const radiusCm = SIZES_CM[settings.difficulty] / 2;
@@ -144,22 +179,49 @@ export const validateSquat = (
   if (sideCm + radiusCm + EDGE_MARGIN_CM > setup.widthCm / 2) {
     problems.push("The wall area is too narrow for the squat field this far from the middle.");
   }
+  if (
+    settings.squat.levels === "both" &&
+    placement.shoulderCm + radiusCm + EDGE_MARGIN_CM > setup.bottomAboveFloorCm + setup.heightCm
+  ) {
+    problems.push(
+      `The wall area does not reach up to shoulder height (${placement.shoulderCm} cm).`,
+    );
+  }
   return problems;
 };
 
-/** The squat fields as they will come: left and right of the feet, or one between them. */
-export const squatExamples = (setup: CoordinationSetup, settings: RunSettings): FrameField[] => {
+/**
+ * The squat fields as they will come: left and right of the feet, or one between them, and
+ * the same at shoulder height when both levels are used.
+ */
+export const squatExamples = (
+  setup: CoordinationSetup,
+  settings: RunSettings,
+  placement: Placement = DEFAULT_PLACEMENT,
+): FrameField[] => {
   const radiusCm = SIZES_CM[settings.difficulty] / 2;
   const ids = settings.squat.sideCm > 0 ? [1, 2] : [1];
-  return ids.map((id) => {
-    const spot = squatPosition(setup, settings.squat, radiusCm, id);
-    return { xCm: spot.xCm, yCm: spot.yCm, radiusCm, limb: "hand" };
-  });
+  return LEVELS_USED[settings.squat.levels].flatMap((level) =>
+    ids.map((id) => {
+      const heightCm = level === "feet" ? settings.squat.heightCm : placement.shoulderCm;
+      const spot = squatPosition(setup, { heightCm, sideCm: settings.squat.sideCm }, radiusCm, id);
+      return { xCm: spot.xCm, yCm: spot.yCm, radiusCm, limb: "hand" as const };
+    }),
+  );
 };
 
-/** The result as the PO reads it, such as "Squats reached 8/10 · Numbers shown 10". No times. */
+/**
+ * The result as the PO reads it, such as "Squats reached 8/10 · Numbers shown 10", with the
+ * levels when both are used: "Squats reached 8/10 (Feet 5/6 · Shoulders 3/4)". No times.
+ */
 export const formatSquatResult = (state: RunState): string => {
-  const parts = [`Squats reached ${state.tally.handsHit}/${state.tally.handsShown}`];
+  const { tally } = state;
+  let reached = `Squats reached ${tally.handsHit}/${tally.handsShown}`;
+  if (state.squatLevels === "both") {
+    const { feet, shoulders } = tally.levels;
+    reached += ` (Feet ${feet.hit}/${feet.shown} · Shoulders ${shoulders.hit}/${shoulders.shown})`;
+  }
+  const parts = [reached];
   if (state.dualTask) parts.push(`Numbers shown ${state.tally.digitsShown}`);
   return parts.join(" · ");
 };
