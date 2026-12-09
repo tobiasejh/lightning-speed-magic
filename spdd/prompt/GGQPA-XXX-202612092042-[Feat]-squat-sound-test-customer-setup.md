@@ -168,7 +168,7 @@ RunState "1" *-- "1" Tally
    - `reset()` (New customer) nulstiller også kundeprofilen.
 
 6. **Skærmen**
-   - Øverst et panel, der er synligt i alle faneblade: programvalg (Coordination, Squat, Sound direction), kundens højde og "New customer".
+   - Øverst et panel, der er synligt i alle faneblade: programvalg (Coordination, Squat, Sound direction) og "New customer". Kundens højde og figurens bredde står samlet nederst i Setup (opgave 7.3).
    - Settings viser kun det valgte programs indstillinger. Run viser programmets knapper og fremskridt.
    - Skærmen åbner på Run, når Start er mulig, ellers på Setup.
    - Lydtesten har piletasterne ← ↓ → som genvej til svarknapperne.
@@ -194,7 +194,7 @@ RunState "1" *-- "1" Tally
 2. Kamera-tilpasning: `coordination-camera.ts` (uændret).
 3. Lyd: `coordination-sounds.ts`.
 4. Styring: `useCoordinationRun.ts`.
-5. Visning for PO: `CoordinationScreen.tsx`, `CustomerBar.tsx`, `ProgramSettings.tsx`, `parts.tsx` (fælles små komponenter), `format.ts`, `WallDiagram.tsx`, `CameraFieldView.tsx` (synkroniseret efter generering, se opgave 10).
+5. Visning for PO: `CoordinationScreen.tsx`, `ProgramBar.tsx`, `PersonSettings.tsx`, `ProgramSettings.tsx`, `parts.tsx` (fælles små komponenter), `format.ts`, `WallDiagram.tsx`, `CameraFieldView.tsx` (synkroniseret efter generering, se opgave 10).
 6. Visning på væggen: `CoordinationOverlay.tsx` (uændret).
 
 ## Operations
@@ -305,11 +305,14 @@ Rækkefølgen følger afhængighederne. Hver opgave er færdig, når dens kriter
 ### 7. Update Component - `CoordinationScreen.tsx`, `WallDiagram.tsx`, `CameraFieldView.tsx`
 
 1. Responsibility: Annikas skærm for alle tre programmer.
-2. Panel øverst (`CustomerBar`), synligt i alle faneblade:
+2. Panel øverst (`ProgramBar`), synligt i alle faneblade:
    - "Program": `Choice` med Coordination, Squat og Sound direction. Låst under kørsel.
-   - "Customer height": tal i cm (`CmField`, begrænset til `CUSTOMER_HEIGHT_CM`) og en slider. Hjælpetekst: `"Figure ${h} cm · Hands ${min}-${max} cm · not saved"`. Låst under kørsel, men åben mens figuren er oppe.
    - "New customer" (`run.reset`).
-3. Setup: som før, plus "Standard person" med bredde og højde (de to slidere, der før lå under "What the camera sees") og teksten "Used when no customer height is set. Saved with the show."
+3. Setup: som før, plus ét afsnit "Person" nederst (`PersonSettings`). **Ændret 9. december 2026 efter ønske fra kravstilleren**: højden skulle kun indstilles ét sted, ikke både øverst og i "Standard person".
+   - "Height": kundens højde (tal i cm med `CmField` og en slider i `CUSTOMER_HEIGHT_CM`). Den ændrer `RunSettings.customer.heightCm` og gemmes ikke. Hjælpetekst: `"Figure ${h} cm · Hands ${min}-${max} cm · Feet ${min}-${max} cm · this customer, not saved"`, eller `"… · the standard person"`, når der ikke er indtastet en højde.
+   - "Save as standard": gemmer den aktuelle højde og bredde som showets standardperson (`personHeightCm`/`personWidthCm`) og nulstiller kundens højde. Kun aktiv, når en kundehøjde er indtastet. Det er PO's eget valg af klinikkens standard, ikke en gemt kunde.
+   - "Width": figurens bredde. Værdien er figurens aktuelle bredde. Ændringen gemmes i showets standardperson, omregnet til standardhøjden (`personWidthCm = v * personHeightCm / heightCm`), så figuren får præcis den valgte bredde.
+   - Højde og bredde kan ændres, mens figuren er oppe, men ikke under selve kørslen.
 4. Settings, kun for det valgte program:
    - Coordination: som før, plus "Hand height" og "Foot height" (slidere med to håndtag i `HAND_LIMITS_CM`/`FOOT_LIMITS_CM`, kun for de valgte lemmer) med en "Reset"-knap, der sætter båndet tilbage til kundens højde.
    - Squat: Field size (sværhedsgraderne), "Squats" (`SQUAT_REPS`), "Field height" (`SQUAT_HEIGHT_CM`, teksten "middle of the field above the floor"), "Distance from the middle" (`SQUAT_SIDE_CM`, 0 = "between the feet"), "Time to stand up" (`SQUAT_REST_MS`).
@@ -344,7 +347,7 @@ Skrevet tilbage i canvas efter koden (`/spdd-sync`). Afvigelserne er små, og in
 2. **Opgave 1, følge**: håndbåndet følger nu standardpersonens højde. Et show, hvor standardpersonen er sat til andet end 175 cm, får et skaleret håndbånd (fx 160 cm giver 110-155 cm). Med standardværdien 175 cm er alt som før. Skal nævnes for Tobias, der indførte personfigurens højde.
 3. **Opgave 2**: `validateSquat` tjekker kun feltets nederste kant, regnet med at et felt aldrig kan ligge under gulvet. Et tjek af den øverste kant blev droppet, fordi `squatPosition` alligevel holder feltet inde på væggen, og teksten ville være forkert.
 4. **Opgave 7**: skærmen blev delt i flere filer for at holde `CoordinationScreen.tsx` overskuelig, og fordi lint-reglen `react-refresh/only-export-components` kræver, at hjælpefunktioner ligger uden for komponentfiler:
-   - `CustomerBar.tsx`: programvalg, kundens højde og "New customer".
+   - `CustomerBar.tsx`: programvalg, kundens højde og "New customer". (Senere delt i `ProgramBar.tsx` og `PersonSettings.tsx`, se opgave 7.3.)
    - `ProgramSettings.tsx`: ét panel pr. program, valgt gennem en tabel `PANELS: Record<Program, …>` (samme Polymorphism som `PROGRAMS`).
    - `parts.tsx`: `Section`, `Row`, `Choice`, `CmField`, `DiagramPanel`, flyttet fra `CoordinationScreen.tsx`.
    - `format.ts`: `seconds` og `clampTo`.
@@ -370,7 +373,7 @@ Skrevet tilbage i canvas efter koden (`/spdd-sync`). Afvigelserne er små, og in
    - Lydtesten giver ingen lyd ved rigtigt eller forkert.
 2. **Kundedata**
    - Kundens højde og justeringer ligger kun i `RunSettings.customer` i React-state. De gemmes aldrig i showet, i fortrydelseshistorikken, i `localStorage` eller i logs. "New customer" og åbning af et andet show nulstiller dem (K3).
-   - Showets `personWidthCm`/`personHeightCm` ændres kun fra "Standard person" i Setup, aldrig fra kundens højde.
+   - Showets `personWidthCm`/`personHeightCm` ændres kun fra "Width" og "Save as standard" i afsnittet "Person" i Setup, aldrig af sig selv, når kundens højde ændres.
 3. **Integration**
    - Koordinationsprogrammet med standardværdier opfører sig som før. De eksisterende tests består uden ændrede forventninger (K4).
    - `CoordinationFrame`, `SyncMessage`, `CoordinationOverlay`, `coordination-camera.ts`, `SpatialEngine` og tidslinjen ændres ikke.
