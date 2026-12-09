@@ -1,13 +1,16 @@
-import type { RunEvent } from "./coordination";
+import type { Direction, RunEvent } from "./coordination";
 
 type Tone = { hz: number; ms: number; type: OscillatorType; fade: "short" | "long" };
 
+/** The events that have a cue of their own; "cue" is the sound test's sound from a direction. */
+type CueEvent = Exclude<RunEvent, "cue">;
+
 /**
- * The four cues of the coordination program. Made here with oscillators, so there are no
+ * The four cues of the coordination programs. Made here with oscillators, so there are no
  * sound files and nothing to license. Played on the computer's default output in a context
  * of their own, apart from the room sound of the show.
  */
-const CUES: Record<RunEvent, Tone[]> = {
+const CUES: Record<CueEvent, Tone[]> = {
   start: [
     { hz: 660, ms: 120, type: "sine", fade: "long" },
     { hz: 880, ms: 120, type: "sine", fade: "long" },
@@ -23,8 +26,23 @@ const CUES: Record<RunEvent, Tone[]> = {
 
 const VOLUME = 0.3;
 
+/**
+ * The sound test's sound: short bursts of noise. Noise covers many frequencies, which makes
+ * it easier to tell where it comes from than a pure tone.
+ */
+const BURSTS = 3;
+const BURST_MS = 60;
+const BURST_GAP_MS = 90;
+/** Band-pass around the frequencies the ear places best between two speakers. */
+const BURST_HZ = 2000;
+const BURST_Q = 0.7;
+
+/** Stereo position of each direction: the left speaker, both alike, the right speaker. */
+const PAN: Record<Direction, number> = { left: -1, middle: 0, right: 1 };
+
 export class CueSounds {
   ctx: AudioContext | null = null;
+  private noise: AudioBuffer | null = null;
 
   /** Creates or wakes the audio context. Call it from a click, or the browser keeps it silent. */
   unlock() {
@@ -34,11 +52,12 @@ export class CueSounds {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new Ctx();
+      this.noise = null;
     }
     if (this.ctx.state === "suspended") void this.ctx.resume();
   }
 
-  play(event: RunEvent) {
+  play(event: CueEvent) {
     const ctx = this.ctx;
     if (!ctx) return;
     let at = ctx.currentTime;
@@ -61,8 +80,45 @@ export class CueSounds {
     }
   }
 
+  /** The sound test's sound from one direction: left speaker, right speaker or both alike. */
+  playFrom(direction: Direction) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (!this.noise) {
+      // one short buffer of white noise, made once per context
+      const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.1), ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      this.noise = buffer;
+    }
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.value = BURST_HZ;
+    filter.Q.value = BURST_Q;
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = PAN[direction];
+    filter.connect(pan).connect(ctx.destination);
+
+    let at = ctx.currentTime;
+    for (let i = 0; i < BURSTS; i++) {
+      const source = ctx.createBufferSource();
+      source.buffer = this.noise;
+      const gain = ctx.createGain();
+      const length = BURST_MS / 1000;
+      // a quick rise and fall, so each burst is a clear knock without a click
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(VOLUME * 2, at + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.001, at + length);
+      source.connect(gain).connect(filter);
+      source.start(at);
+      source.stop(at + length);
+      at += (BURST_MS + BURST_GAP_MS) / 1000;
+    }
+  }
+
   close() {
     void this.ctx?.close();
     this.ctx = null;
+    this.noise = null;
   }
 }

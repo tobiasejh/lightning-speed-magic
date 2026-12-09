@@ -16,7 +16,15 @@ import {
   coordinationWallSurface,
   pauseFor,
   createRun,
+  DEFAULT_PLACEMENT,
   defaultSettings,
+  directionsOf,
+  emptyCustomer,
+  handBandFor,
+  heightRange,
+  resolvePlacement,
+  skipField,
+  withPlacement,
   formatResult,
   markInPlace,
   nextDigit,
@@ -531,6 +539,105 @@ describe("upgradeCoordination", () => {
     expect(
       upgradeCoordination({ wallSurfaceId: 4 as unknown as string, bottomAboveFloorCm: 400 }),
     ).toMatchObject({ wallSurfaceId: null, bottomAboveFloorCm: 300 });
+  });
+});
+
+describe("customer profile", () => {
+  it("scales the hand heights with the customer's height, to 5 cm", () => {
+    expect(handBandFor(175)).toEqual(HAND_BAND_CM);
+    expect(handBandFor(140)).toEqual({ min: 95, max: 135 });
+    expect(handBandFor(200)).toEqual({ min: 135, max: 195 });
+  });
+
+  it("follows the show's standard person until a height is typed in", () => {
+    expect(resolvePlacement(emptyCustomer(), setup())).toEqual(DEFAULT_PLACEMENT);
+    const standard = setup({ personWidthCm: 50, personHeightCm: 160 });
+    expect(resolvePlacement(emptyCustomer(), standard)).toEqual({
+      heightCm: 160,
+      widthCm: 50,
+      handCm: handBandFor(160),
+      footCm: FOOT_BAND_CM,
+    });
+  });
+
+  it("grows the figure's width with the height and keeps the PO's own heights", () => {
+    const placement = resolvePlacement(
+      { heightCm: 200, handCm: { min: 100, max: 150 }, footCm: null },
+      setup(),
+    );
+    expect(placement).toEqual({
+      heightCm: 200,
+      widthCm: 64,
+      handCm: { min: 100, max: 150 },
+      footCm: FOOT_BAND_CM,
+    });
+  });
+
+  it("puts the customer's size on the figure without touching the saved setup", () => {
+    const saved = setup();
+    const placement = resolvePlacement({ ...emptyCustomer(), heightCm: 150 }, saved);
+    const run = withPlacement(saved, placement);
+    expect(run).toMatchObject({ personHeightCm: 150, personWidthCm: 48 });
+    expect(saved.personHeightCm).toBe(175);
+    expect(withPlacement(saved, DEFAULT_PLACEMENT)).toBe(saved);
+    // the figure in the run follows the customer
+    const state = createRun(settings(), 0, seeded(), placement).state;
+    expect(toFrame(state, run, wall()).center).toEqual({
+      kind: "person",
+      widthCm: 48,
+      heightCm: 150,
+    });
+  });
+
+  it("puts fields within the PO's own hand heights", () => {
+    const placement = resolvePlacement(
+      { heightCm: null, handCm: { min: 90, max: 100 }, footCm: null },
+      setup(),
+    );
+    const rng = seeded(5);
+    let state = begin(settings({ limbs: "hands", durationS: 180 }), 0, rng);
+    state = { ...state, handCm: placement.handCm };
+    for (let now = 0; now < 120_000; now += 100) {
+      const step = tick(state, setup(), now, rng);
+      state = step.state;
+      if (state.field) {
+        expect(state.field.yCm).toBeGreaterThanOrEqual(90);
+        expect(state.field.yCm).toBeLessThanOrEqual(100);
+      }
+    }
+    expect(heightRange("hand", setup(), 9, placement)).toEqual({ min: 90, max: 100 });
+  });
+
+  it("names the PO's own hand heights when the wall does not reach them", () => {
+    const placement = resolvePlacement(
+      { heightCm: null, handCm: { min: 190, max: 220 }, footCm: null },
+      setup(),
+    );
+    expect(
+      validateSetup(setup(), settings({ limbs: "hands" }), [wall()], calibrated(), placement),
+    ).toEqual(["The wall area does not reach hand height (190-220 cm)."]);
+  });
+});
+
+describe("skipField", () => {
+  it("counts the field as not reached and moves on after the pause", () => {
+    const rng = seeded(2);
+    let state = begin(settings({ limbs: "hands" }), 0, rng);
+    state = tick(state, setup(), state.nextFieldAt, rng).state;
+    const skipped = skipField(state, 2000);
+    expect(skipped.events).toEqual(["miss"]);
+    expect(skipped.state.field).toBeNull();
+    expect(skipped.state.nextFieldAt).toBe(2000 + state.pauseMs);
+    expect(skipped.state.tally).toMatchObject({ handsHit: 0, handsShown: 1 });
+    // nothing to skip
+    expect(skipField(skipped.state, 2100)).toEqual({ state: skipped.state, events: [] });
+  });
+});
+
+describe("directionsOf", () => {
+  it("gives left and right, or all three", () => {
+    expect(directionsOf("two")).toEqual(["left", "right"]);
+    expect(directionsOf("three")).toEqual(["left", "middle", "right"]);
   });
 });
 

@@ -1,5 +1,6 @@
 import {
   BLANK_SOURCE,
+  PERSON_SIZE_CM,
   type CameraConfig,
   type CoordinationSetup,
   type OutputRegion,
@@ -49,6 +50,13 @@ export const HAND_BAND_CM = { min: 120, max: 170 };
 
 /** Where the middle of a foot field may be, in cm above the floor. */
 export const FOOT_BAND_CM = { min: 10, max: 35 };
+
+/** Customer heights the PO can type in, in cm. */
+export const CUSTOMER_HEIGHT_CM = { min: 90, max: 220, step: 1 };
+
+/** The ends of the sliders the PO moves the hand and foot heights with, in cm above the floor. */
+export const HAND_LIMITS_CM = { min: 50, max: 230, step: 5 };
+export const FOOT_LIMITS_CM = { min: 5, max: 100, step: 5 };
 
 /**
  * How far the middle of a field may be from the middle of the wall area, sideways, in cm:
@@ -102,15 +110,68 @@ export const personScale = (widthCm: number, heightCm: number) =>
 
 // ----- Types -----
 
+/** The programs: reach is the coordination program out to the sides. */
+export type Program = "reach" | "squat" | "sound";
 export type Limbs = "hands" | "feet" | "both";
 export type Limb = "hand" | "foot";
 export type Side = "left" | "right";
+/** Where a sound in the sound test comes from. */
+export type Direction = "left" | "middle" | "right";
+/** The directions the sound test uses: left and right, or all three. */
+export type DirectionSet = "two" | "three";
 export type Difficulty = "easy" | "normal" | "hard";
 /** positioning: the person figure is up until the PO starts the run */
 export type RunPhase = "positioning" | "running" | "finished";
-export type RunEvent = "start" | "hit" | "miss" | "end";
+/** cue: play the sound test's sound from `state.cue.direction` */
+export type RunEvent = "start" | "hit" | "miss" | "end" | "cue";
+
+export type Range = { min: number; max: number };
+
+/** A height band for the drawings: where fields of this limb may come, in cm above the floor. */
+export type Band = { limb: Limb; min: number; max: number };
+
+export type Answers = { right: number; played: number };
+
+/**
+ * This customer, for this visit only: never saved. null means the standard: the height of the
+ * show's standard person, the hand heights from the height and the default foot heights.
+ */
+export type CustomerProfile = {
+  heightCm: number | null;
+  handCm: Range | null;
+  footCm: Range | null;
+};
+
+/** The customer profile worked out: the person figure's size and where fields may come. */
+export type Placement = {
+  heightCm: number;
+  widthCm: number;
+  handCm: Range;
+  footCm: Range;
+};
+
+export type SquatSettings = {
+  /** how many squats */
+  reps: number;
+  /** middle of the field above the floor, in cm */
+  heightCm: number;
+  /** middle of the field from the middle of the wall, sideways, in cm; 0 is between the feet */
+  sideCm: number;
+  /** time to stand up again before the next field, in ms */
+  restMs: number;
+};
+
+export type SoundSettings = {
+  /** how many sounds */
+  count: number;
+  directions: DirectionSet;
+};
 
 export type RunSettings = {
+  program: Program;
+  customer: CustomerProfile;
+  squat: SquatSettings;
+  sound: SoundSettings;
   limbs: Limbs;
   difficulty: Difficulty;
   /** how long a field stays up, in ms: the speed; the pause follows from it */
@@ -143,10 +204,29 @@ export type Tally = {
   feetHit: number;
   feetShown: number;
   digitsShown: number;
+  /** the sound test: answers per direction the sound came from */
+  answers: Record<Direction, Answers>;
 };
 
+/** A sound in the sound test, waiting for the PO to say where the customer pointed. */
+export type Cue = { id: number; direction: Direction; playedAt: number };
+
 export type RunState = {
+  program: Program;
   phase: RunPhase;
+  /** heights the middle of hand and foot fields may have, from the customer profile */
+  handCm: Range;
+  footCm: Range;
+  /** squats or sounds in the run; 0 when the run lasts a time instead */
+  targetCount: number;
+  squatHeightCm: number;
+  squatSideCm: number;
+  /** the sound waiting for an answer */
+  cue: Cue | null;
+  /** the directions sounds may come from */
+  directions: Direction[];
+  /** the latest directions, newest last */
+  recentDirections: Direction[];
   limbs: Limbs;
   dualTask: boolean;
   radiusCm: number;
@@ -194,15 +274,71 @@ export type CoordinationFrame = {
 
 const between = (rng: () => number, min: number, max: number) => min + rng() * (max - min);
 
-type Range = { min: number; max: number };
+// ----- The customer -----
+
+export const emptyCustomer = (): CustomerProfile => ({
+  heightCm: null,
+  handCm: null,
+  footCm: null,
+});
+
+/** The hand heights for a customer of this height: HAND_BAND_CM scaled, to the nearest 5 cm. */
+export const handBandFor = (heightCm: number): Range => {
+  const scale = heightCm / PERSON_HEIGHT_CM;
+  const to5 = (cm: number) => Math.round((cm * scale) / 5) * 5;
+  return { min: to5(HAND_BAND_CM.min), max: to5(HAND_BAND_CM.max) };
+};
+
+/** A person of PERSON_HEIGHT_CM with the default heights: what the program used before profiles. */
+export const DEFAULT_PLACEMENT: Placement = {
+  heightCm: PERSON_HEIGHT_CM,
+  widthCm: PERSON_WIDTH_CM,
+  handCm: HAND_BAND_CM,
+  footCm: FOOT_BAND_CM,
+};
+
+/**
+ * Works the customer profile out against the show's standard person. The figure keeps the
+ * standard person's build: its width grows with the height.
+ */
+export const resolvePlacement = (
+  customer: CustomerProfile,
+  setup: CoordinationSetup,
+): Placement => {
+  const heightCm = customer.heightCm ?? setup.personHeightCm;
+  const width = Math.round((setup.personWidthCm * heightCm) / (setup.personHeightCm || 1));
+  return {
+    heightCm,
+    widthCm: Math.max(PERSON_SIZE_CM.width.min, Math.min(PERSON_SIZE_CM.width.max, width)),
+    handCm: customer.handCm ?? handBandFor(heightCm),
+    footCm: customer.footCm ?? FOOT_BAND_CM,
+  };
+};
+
+/** The setup with the person figure at this customer's size; the saved setup stays as it is. */
+export const withPlacement = (setup: CoordinationSetup, placement: Placement): CoordinationSetup =>
+  setup.personWidthCm === placement.widthCm && setup.personHeightCm === placement.heightCm
+    ? setup
+    : { ...setup, personWidthCm: placement.widthCm, personHeightCm: placement.heightCm };
+
+/** The directions the sound test uses. */
+export const directionsOf = (set: DirectionSet): Direction[] =>
+  set === "three" ? ["left", "middle", "right"] : ["left", "right"];
+
+/** A time as m:ss, never below 0:00. */
+export const formatClock = (ms: number) => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 
 /** Heights (cm above the floor) the middle of a field of this limb may have, or null. */
 export const heightRange = (
   limb: Limb,
   setup: CoordinationSetup,
   radiusCm: number,
+  placement: { handCm: Range; footCm: Range } = DEFAULT_PLACEMENT,
 ): Range | null => {
-  const band = limb === "hand" ? HAND_BAND_CM : FOOT_BAND_CM;
+  const band = limb === "hand" ? placement.handCm : placement.footCm;
   const lowest = setup.bottomAboveFloorCm + radiusCm + EDGE_MARGIN_CM;
   const highest = setup.bottomAboveFloorCm + setup.heightCm - radiusCm - EDGE_MARGIN_CM;
   const min = Math.max(band.min, lowest, limb === "foot" ? radiusCm + EDGE_MARGIN_CM : 0);
@@ -253,7 +389,7 @@ export const sideZones = (
   ];
 };
 
-const limbsUsed = (limbs: Limbs): Limb[] =>
+export const limbsUsed = (limbs: Limbs): Limb[] =>
   limbs === "hands" ? ["hand"] : limbs === "feet" ? ["foot"] : ["hand", "foot"];
 
 const emptyTally = (): Tally => ({
@@ -262,10 +398,15 @@ const emptyTally = (): Tally => ({
   feetHit: 0,
   feetShown: 0,
   digitsShown: 0,
+  answers: {
+    left: { right: 0, played: 0 },
+    middle: { right: 0, played: 0 },
+    right: { right: 0, played: 0 },
+  },
 });
 
 /** Counts the current field as shown, and as hit when `hit`. */
-const settle = (tally: Tally, limb: Limb, hit: boolean): Tally =>
+export const settle = (tally: Tally, limb: Limb, hit: boolean): Tally =>
   limb === "hand"
     ? { ...tally, handsShown: tally.handsShown + 1, handsHit: tally.handsHit + (hit ? 1 : 0) }
     : { ...tally, feetShown: tally.feetShown + 1, feetHit: tally.feetHit + (hit ? 1 : 0) };
@@ -273,6 +414,11 @@ const settle = (tally: Tally, limb: Limb, hit: boolean): Tally =>
 // ----- Rules -----
 
 export const defaultSettings = (): RunSettings => ({
+  program: "reach",
+  customer: emptyCustomer(),
+  // squat and sound defaults live here so the rules modules can import this one, not each other
+  squat: { reps: 10, heightCm: 20, sideCm: 30, restMs: 3000 },
+  sound: { count: 10, directions: "two" },
   limbs: "both",
   difficulty: "normal",
   fieldMs: 2500,
@@ -316,7 +462,7 @@ export const nextField = (
   const radiusCm = state.radiusCm;
   const sideways = sideRange(setup, radiusCm, state) ?? { min: 0, max: 0 };
   const offset = between(rng, sideways.min, sideways.max);
-  const heights = heightRange(limb, setup, radiusCm) ?? {
+  const heights = heightRange(limb, setup, radiusCm, state) ?? {
     min: setup.bottomAboveFloorCm + setup.heightCm / 2,
     max: setup.bottomAboveFloorCm + setup.heightCm / 2,
   };
@@ -336,14 +482,28 @@ export const nextField = (
  * A new run, showing the person figure where the customer should stand. The clock starts
  * with `confirmPosition`, when the PO starts the run.
  */
-export const createRun = (settings: RunSettings, now: number, rng: () => number): Step => {
+export const createRun = (
+  settings: RunSettings,
+  now: number,
+  rng: () => number,
+  placement: Placement = DEFAULT_PLACEMENT,
+): Step => {
   const visibleMs = clampFieldMs(settings.fieldMs);
   const pauseMs = pauseFor(visibleMs);
   const digit = settings.dualTask ? nextDigit(null, rng) : null;
   const durationMs = clampDurationS(settings.durationS) * 1000;
   return {
     state: {
+      program: settings.program,
       phase: "positioning",
+      handCm: placement.handCm,
+      footCm: placement.footCm,
+      targetCount: 0,
+      squatHeightCm: settings.squat.heightCm,
+      squatSideCm: settings.squat.sideCm,
+      cue: null,
+      directions: directionsOf(settings.sound.directions),
+      recentDirections: [],
       limbs: settings.limbs,
       dualTask: settings.dualTask,
       radiusCm: SIZES_CM[settings.difficulty] / 2,
@@ -473,10 +633,27 @@ export const stopRun = (state: RunState): Step => ({
   events: [],
 });
 
-/** Reasons the program cannot start with this setup; empty when it can. */
-export const validateSetup = (
+/**
+ * The PO gives up on the current field: the customer could not reach it. It counts as shown
+ * and not hit, and the next one follows after the pause.
+ */
+export const skipField = (state: RunState, now: number): Step => {
+  const { field } = state;
+  if (state.phase !== "running" || !field) return { state, events: [] };
+  return {
+    state: {
+      ...state,
+      field: null,
+      nextFieldAt: now + state.pauseMs,
+      tally: settle(state.tally, field.limb, false),
+    },
+    events: ["miss"],
+  };
+};
+
+/** The wall area is chosen, lies where the camera looks, and the camera is calibrated. */
+export const validateWallAndCamera = (
   setup: CoordinationSetup,
-  settings: RunSettings,
   surfaces: Surface[],
   camera: CameraConfig,
 ): string[] => {
@@ -488,14 +665,26 @@ export const validateSetup = (
     problems.push("The wall area must be on the projector the camera watches.");
   }
   if (!camera.corners) problems.push("Calibrate the camera first.");
+  return problems;
+};
+
+/** Reasons the program cannot start with this setup; empty when it can. */
+export const validateSetup = (
+  setup: CoordinationSetup,
+  settings: RunSettings,
+  surfaces: Surface[],
+  camera: CameraConfig,
+  placement: Placement = DEFAULT_PLACEMENT,
+): string[] => {
+  const problems = validateWallAndCamera(setup, surfaces, camera);
   const radiusCm = SIZES_CM[settings.difficulty] / 2;
   const used = limbsUsed(settings.limbs);
-  if (used.includes("hand") && !heightRange("hand", setup, radiusCm)) {
+  if (used.includes("hand") && !heightRange("hand", setup, radiusCm, placement)) {
     problems.push(
-      `The wall area does not reach hand height (${HAND_BAND_CM.min}-${HAND_BAND_CM.max} cm).`,
+      `The wall area does not reach hand height (${placement.handCm.min}-${placement.handCm.max} cm).`,
     );
   }
-  if (used.includes("foot") && !heightRange("foot", setup, radiusCm)) {
+  if (used.includes("foot") && !heightRange("foot", setup, radiusCm, placement)) {
     problems.push("The wall area does not reach the floor for foot fields.");
   }
   if (!sideRange(setup, radiusCm, settings)) {
@@ -504,6 +693,28 @@ export const validateSetup = (
     );
   }
   return problems;
+};
+
+/**
+ * One example field per limb in the chosen size, for the drawings and the camera check:
+ * hands to the left, feet to the right, at the smallest distance from the middle.
+ */
+export const reachExamples = (
+  setup: CoordinationSetup,
+  settings: RunSettings,
+  placement: Placement = DEFAULT_PLACEMENT,
+): FrameField[] => {
+  const radiusCm = SIZES_CM[settings.difficulty] / 2;
+  const sideways = sideRange(setup, radiusCm, settings);
+  if (!sideways) return [];
+  return limbsUsed(settings.limbs).flatMap((limb) => {
+    const heights = heightRange(limb, setup, radiusCm, placement);
+    if (!heights) return [];
+    const offset = limb === "hand" ? -sideways.min : sideways.min;
+    return [
+      { xCm: setup.widthCm / 2 + offset, yCm: (heights.min + heights.max) / 2, radiusCm, limb },
+    ];
+  });
 };
 
 /** The middle mark for this state: the person figure until the PO starts the run. */
@@ -536,7 +747,7 @@ export const toFrame = (
 };
 
 /** The result as the PO reads it, such as "Hands 5/5 · Feet 2/5 · Numbers shown 10". */
-export const formatResult = (tally: Tally, state: RunState): string => {
+export const formatResult = (tally: Omit<Tally, "answers">, state: RunState): string => {
   const used = limbsUsed(state.limbs);
   const parts: string[] = [];
   if (used.includes("hand")) parts.push(`Hands ${tally.handsHit}/${tally.handsShown}`);
