@@ -378,6 +378,36 @@ Tilføjet 9. december 2026 efter ønske fra kravstilleren: PO skal kunne vælge,
 4. Skærmen: i Settings for Squat en `Choice` "Fields" med "By the feet" og "Feet and shoulders". Ved det sidste vises "Shoulder height" (slider med "Reset" til kundens højde, som hånd- og fodbåndet). Ellers ingen ændring.
 5. Completion: tests for `shoulderFor`, `nextLevel`, at begge niveauer kommer og tælles hver for sig, valideringen i skulderhøjde og resultatteksten. Med `"feet"` er alle eksisterende squat-tests uændrede.
 
+### 12. Update Sound test - kameraet ser, hvor kunden peger
+
+Tilføjet 9. december 2026 efter ønske fra kravstilleren (analysen, "Tilføjelse 9. december 2026"). Erstatter, at PO registrerer retningen. L2 og L5 er ændret, og L6 er ny. Det, opgave 3 skriver om "PO registrerer" og "kameraet kræves ikke", gælder ikke længere.
+
+1. Responsibility: kameraet registrerer, at kunden strækker armen til venstre, til højre eller op (midt), og svarer for kunden. PO skal ikke røre computeren.
+2. Ny modul `src/lib/pointing.ts` (rene funktioner, vitest):
+   - `Area = { left: number; right: number; bottom: number; top: number }` i væggens cm.
+   - Konstanter (standardværdier, skal afprøves i lokalet): `ARM_REACH_SHARE = 0.45` (armens længde som andel af højden), `SIDE_LOW_SHARE = 0.5`, `SIDE_HIGH_SHARE = 1.05` (sideområdets højde som andel af højden), `UP_REACH_SHARE = 0.45` (hvor højt over hovedet), `BODY_GAP_CM = 5`, `UP_EXTRA_CM = 10` (op-området er så meget bredere end figuren til hver side), `DIGIT_CLEAR_CM = 15` (halv bredde af tallets område, der holdes fri).
+   - `pointAreas(setup, directions, dualTask): Partial<Record<Direction, Area>>`: ud fra figuren (`personWidthCm`, `personHeightCm`) midt på vægområdet. Venstre: x fra midten − W/2 − `ARM_REACH_SHARE`·H til midten − W/2 − `BODY_GAP_CM`, y fra `SIDE_LOW_SHARE`·H til `SIDE_HIGH_SHARE`·H. Højre spejlet. Op: x midten ± (W/2 + `UP_EXTRA_CM`), y fra H + `BODY_GAP_CM` til H + `UP_REACH_SHARE`·H. Alle begrænset til vægområdet. Et område under 10 cm i bredde eller højde udelades.
+   - `inArea(area, xCm, yCm, digitClear)`: ved dual task er tallets felt (midten ± `DIGIT_CLEAR_CM`, fra toppen og `DIGIT_TOP_MARGIN_CM + DIGIT_CM + 3` cm ned) ikke en del af noget område.
+   - `buildPointMasks(camera, outputs, setup, wallCorners, directions, dualTask): Partial<Record<Direction, Uint8Array>> | null` med `buildAreaMask` (den hidtil private `buildWallMask` i `coordination-camera.ts`, nu eksporteret).
+   - `PointWatch = { cueId: number; startedAt: number; leader: Direction | null; since: number; lastAt: number }`, `watchPointing(cueId, now)`.
+   - `readPointFrame(watch, masks, cells, now): { watch: PointWatch; direction: Direction | null }`
+     - Ignorér billeder før `startedAt + POINT_SETTLE_MS` (150 ms).
+     - For hvert område: bevægelige celler og andel af områdets celler. Kandidaten er området med størst andel, når det har mindst `POINT_MIN_CELLS` (3) celler, en andel på mindst `POINT_MIN_SHARE` (0,12) og mindst `POINT_LEAD` (1,5) gange det næststørste områdes andel.
+     - Samme kandidat inden for `POINT_GAP_MS` (200 ms) fortsætter. Ellers starter en ny. Har en kandidat holdt i `POINT_HOLD_MS` (200 ms), er det svaret.
+   - `validatePointing(setup, directions, dualTask): string[]`: `"The wall area does not reach above the customer's head, so the camera cannot see Middle. Use left and right, or a taller wall area."` når op-området mangler. `"The wall area is too narrow to see the arms out to the side."` når venstre eller højre mangler.
+3. `src/lib/sound-test.ts`:
+   - `SOUND_ANSWER_MS = 5000`. `tickSound`: venter en lyd længere end det, tælles den som spillet uden rigtigt svar, `tally.noAnswer + 1`, og næste lyd kommer efter pausen (L6).
+   - `validateSound(setup, settings, surfaces, camera, placement)`: `validateWallAndCamera` plus `validatePointing` (L5).
+   - `formatSoundResult`: `" · No answer n"`, når n > 0.
+4. `src/lib/coordination.ts`: `Tally.noAnswer: number`. `formatResult` tager kun de fem felter, den læser.
+5. `src/lib/programs.ts`: `sound.needsCamera = true` og `ProgramRules.pointing: boolean` (sand for lydtesten), så hooket ved, at programmet svarer ved at pege, uden at teste på programmets navn. `ProgramRules.areas(setup, settings)` giver pegeområderne til tegningerne (tom for de andre).
+6. `useCoordinationRun`: når `rules.pointing`, bygges masker for pegeområderne ved start. Ved hver ny lyd laves en ny baggrund (`tracking.rebase()`) og `watchPointing`. Hvert kamerabillede læses med `readPointFrame`, og et svar kaldes med `answerCue`. "For lille til kameraet" gælder også pegeområderne (færre end `POINT_MIN_CELLS` celler).
+7. Skærmen:
+   - Run for lydtesten: "Listening for where the customer points…" og "The camera answers when the customer points left, right or up." Knapperne bliver mindre under overskriften "If the camera misses it".
+   - Pegeområderne tegnes stiplet med navn på tegningen i Settings og på kamerabilledet.
+   - Settings: teksten "The camera sees the arm: out to the left, out to the right, or up for the middle."
+8. Completion: tests for `pointAreas` (størrelse og spejling, op-området udelades ved lav væg, tallets felt holdes fri), `readPointFrame` (svar efter hold, ingen svar ved bevægelse i flere områder, ignorerer de første 150 ms, glemmer en kandidat efter en pause), `tickSound` med tidsgrænsen og `validateSound` med kamera. Manuel afprøvning i lokalet (opgave 9) afgør konstanterne.
+
 ## Norms
 
 1. Som i det tidligere canvas: TypeScript strict, ingen `any`, engelsk UI-tekst, korte JSDoc-kommentarer, der forklarer hvorfor.

@@ -204,3 +204,44 @@ Kravet har ingen acceptkriterier. Analysen foreslår disse ud fra opgaveteksten.
 11. Om behandlerens justeringer også skal kunne gemmes som klinikkens standard.
 12. Medicinsk udstyr: hvad lydtestens resultat bruges til.
 13. Squat og kroppen i feltet: afgøres ved afprøvning i lokalet.
+
+## Tilføjelse 9. december 2026: kameraet ser, hvor kunden peger
+
+Kravstilleren har afvist, at PO registrerer retningen på computeren:
+
+> i denne skal kameraet se hvor personen peger og derfor registrere når man peger hvor lyden er.
+> Så ligesom det med boldene, men nu skal den ikke se noget fra projekteren, men bare personens arm.
+> Vi kan stadig bruge projekteren til at sætte kunden i centrum, så vi med programmet nemt kan håndtere hvornår kunden strækker armen til venstre eller højre, eller op (midten)
+>
+> Man skal ikke kigge på computeren og gøre det
+
+**Ændret vurdering:** analysen skrev, at kameraet ikke kan se, hvor en arm peger. Det gælder retningen ud i rummet. Men kameraet ser kundens silhuet mod væggen, og når kunden står på personfiguren, ved programmet, hvor kroppen er. En arm, der strækkes til venstre, til højre eller op, giver bevægelse i et område ved siden af eller over kroppen. Det er samme bevægelsesgitter som ved felterne, bare med områder omkring figuren i stedet for felter fra projektoren.
+
+**Nye begreber:**
+
+- **Pegeområde**: et område på væggen i cm, regnet ud fra personfigurens størrelse: til venstre og højre for kroppen i armhøjde og over hovedet (midt). Det findes kun for de valgte retninger.
+- **Pegning**: tydelig bevægelse i ét pegeområde, mere end i de andre, i et kort stykke tid efter lyden.
+- **Intet svar**: kunden peger ikke, før en tidsgrænse er gået. Det tælles, så PO ikke skal røre computeren.
+
+**Nye forretningsregler:**
+
+- Lydtesten kræver nu kamera og kalibrering.
+- Svaret er den retning, kameraet ser først. Det første svar på en lyd tæller (som før).
+- Projektoren viser intet under kørslen ud over dual task-tallet, så kun kunden bevæger sig i billedet. Tallets eget lys må ikke tælle som pegning.
+- PO's knapper bliver en reserve, hvis kameraet ikke ser armen. Kørslen kan gennemføres uden at røre computeren.
+
+**Nye risici:**
+
+- **Perspektiv**: kameraet i loftet bag kunden ser kroppen projiceret lavere på væggen, end den er, og en løftet arm kan ses højere. Områderne skal være rummelige og afprøves i lokalet.
+- **"Op" over hovedet kræver plads**: vægområdet skal gå højere end kundens hoved, ellers kan "midt" ikke ses. Start skal blokeres med en forklaring.
+- **Dual task-tallet står øverst, hvor "op" er**: tallets eget lys skal holdes uden for området for "op".
+- **Hele kroppen bevæger sig**: kunden kan dreje kroppen mod lyden. Reglen skal kræve, at ét område bevæger sig klart mere end de andre.
+- **Kunden sænker armen**: bevægelsen, når armen tages ned, må ikke tælle som svar på næste lyd. Pausen før næste lyd og en ny baggrund ved hver lyd afbøder det.
+
+**Ændrede acceptkriterier:**
+
+- L2 (ændret): kameraet registrerer den retning, kunden peger mod (venstre, højre eller op for midt). Programmet tæller rigtigt eller forkert. Næste lyd kommer først efter svaret eller tidsgrænsen.
+- L5 (ændret): lydtesten kræver kamera og kalibrering. Projektoren bruges til figuren og dual task-tallet.
+- L6 (ny): peger kunden ikke inden tidsgrænsen, tælles lyden som "intet svar", og testen fortsætter af sig selv.
+
+**Åbne punkter:** 14. Tidsgrænsen for et svar (foreslået 5 s). 15. Pegeområdernes størrelse og placering, afgjort ved afprøvning i lokalet.
