@@ -19,6 +19,7 @@ Byg et koordineringsprogram i Prism, som PO på en osteopatklinik kan sætte op 
 - Hastighed og samlet tid blev ændret fra faste valg til slidere 1. december 2026 efter ønske fra kravstilleren, så testen er mere fleksibel.
 - Samme dag tilføjet: felterne vises på kamerabilledet, en vægflade kan tilføjes fra Setup, og "New coordination show" laver et færdigt show (opgave 14-16). Programmet bruger stadig én flade som vægområde ad gangen.
 - Opsætning (vægområde og mål i cm) gemmes i showet, som kamerakalibreringen gør. Kundedata gemmes ikke.
+- **Synkroniseret 9. december 2026 med commit `e1cc888`** (lavet uden canvas først): en kørsel begynder med en personfigur i fuld størrelse midt på væggen, som viser kunden, hvor de skal stå. Kameraet melder, når kunden står på den, og PO trykker Start. Figurens bredde og højde gemmes i showet. "Afstand til siden" er en slider med to håndtag. Et nyt felt tæller først, når kameraet har set feltets eget lys falde til ro. Tallet ved dual task står øverst på væggen. Se opgave 17.
 - Dyr er kun et forslag til dual task, og PO markerer ikke svar i programmet (kravstillerens svar).
 - **Valgt i canvaset ud fra det svar, skal bekræftes**: første version bruger et **tal fra 1 til 9** i midten, som kunden siger højt. Det kræver ingen billeder og ingen licens. Resultatet viser, hvor mange tal der blev vist, og PO noterer selv, hvor mange der blev sagt rigtigt. Det afviger fra AC 5 og AC 6 ("dyr 4/5").
 
@@ -40,6 +41,8 @@ class CoordinationSetup {
     +number widthCm
     +number heightCm
     +number bottomAboveFloorCm
+    +number personWidthCm
+    +number personHeightCm
 }
 
 class CameraConfig {
@@ -60,6 +63,8 @@ class RunSettings {
     +number fieldMs
     +boolean dualTask
     +number durationS
+    +number sideMinCm
+    +number sideMaxCm
 }
 
 class RunState {
@@ -67,6 +72,10 @@ class RunState {
     +Limbs limbs
     +boolean dualTask
     +number radiusCm
+    +number sideMinCm
+    +number sideMaxCm
+    +number durationMs
+    +boolean personInPlace
     +number visibleMs
     +number pauseMs
     +number fieldCount
@@ -137,8 +146,8 @@ Field --> FieldMask : buildFieldMask (med CameraConfig og Surface)
 - `Limbs = "hands" | "feet" | "both"`, `Limb = "hand" | "foot"`, `Side = "left" | "right"`
 - `Difficulty = "easy" | "normal" | "hard"`
 - `RunSettings.fieldMs`: hvor længe et felt vises i ms (hastigheden). `RunSettings.durationS`: samlet tid i sekunder.
-- `RunPhase = "running" | "finished"`
-- `CenterMark = { kind: "dot" } | { kind: "digit"; value: number } | null`
+- `RunPhase = "positioning" | "running" | "finished"` (synkroniseret 9. december 2026)
+- `CenterMark = { kind: "person"; widthCm: number; heightCm: number } | { kind: "digit"; value: number } | null` (synkroniseret 9. december 2026; var `{ kind: "dot" }`)
 - `FrameField = { xCm: number; yCm: number; radiusCm: number; limb: Limb }`
 - `RunEvent = "start" | "hit" | "miss" | "end"`
 - `Step = { state: RunState; events: RunEvent[] }`
@@ -494,6 +503,21 @@ Tilføjet 1. december 2026 efter ønske fra kravstilleren: et færdigt program, 
 3. Constraints: intet om kunder gemmes. Det åbne show bliver ikke ændret.
 4. Completion: ét klik giver et show, hvor Start er mulig, når kameraet er kalibreret og målene passer til væggen.
 
+### 17. Sync - personfigur, afstand til siden og roligere ramt (commit `e1cc888`, 9. december 2026)
+
+Skrevet tilbage i canvas efter koden (`/spdd-sync`), fordi ændringen blev lavet uden at opdatere canvas først.
+
+1. Responsibility: kunden står det rigtige sted, før tiden går. PO styrer, hvor langt ude felterne kommer. Feltets eget lys tæller ikke som ramt.
+2. Ændringer i `src/lib/types.ts`: `CoordinationSetup` får `personWidthCm` og `personHeightCm` (standard 56 og 175, grænser i `PERSON_SIZE_CM`). `upgradeCoordination` begrænser dem.
+3. Ændringer i `src/lib/coordination.ts`:
+   - `RunPhase` får `"positioning"`. `createRun` starter i den fase uden events. `markInPlace(state)` sætter `personInPlace`. `confirmPosition(state, now)` skifter til `"running"`, starter uret fra `now` og giver `start`.
+   - `RunSettings` og `RunState` får `sideMinCm` og `sideMaxCm`. `RunState` får `durationMs` og `personInPlace`. `sideRange(setup, radius, side)` bruger PO's valg. `sideZones` giver de to vandrette zoner til tegningerne.
+   - `CenterMark` er `{ kind: "person" } | { kind: "digit" } | null`. Punktet i midten er erstattet af personfiguren før start og af intet under kørslen. Tallet står øverst (`DIGIT_CENTER_FROM_TOP_CM`).
+   - `centerFor(state, setup)` giver midtermærket.
+4. Ændringer i `src/lib/coordination-camera.ts`: `personBox`, `buildPersonMask`, `FieldWatch`/`watchField`/`readFieldFrame` (armering, se Safeguards 10) og `PersonWatch`/`watchPerson`/`readPersonFrame`.
+5. `useCoordinationRun` får `positioning`, `inPlace` og `startNow()`. Knappen hedder "Show where to stand", og Start kommer, når figuren er oppe.
+6. Completion: testene i `coordination.test.ts` og `coordination-camera.test.ts` dækker faserne, armeringen og figuren (88 tests grønne 9. december 2026).
+
 ## Norms
 
 1. **Sprog og stil**: TypeScript strict som resten af projektet. Ingen `any`. Navne og UI-tekst på engelsk som resten af editoren. Kommentarer forklarer hvorfor, i samme stil som `motion.ts` (korte JSDoc-kommentarer over eksporterede funktioner og konstanter).
@@ -549,6 +573,11 @@ Tilføjet 1. december 2026 efter ønske fra kravstilleren: et færdigt program, 
 9. **Grænseflader**
    - `SyncMessage` `"coordination"` sender kun `CoordinationFrame | null`. Ingen kundedata, kun positioner, størrelser og et tal.
    - `CameraTracking.subscribe` og `rebase` er de eneste nye funktioner på kamera-hooket.
+
+10. **Tilføjet ved sync 9. december 2026 (opgave 17)**
+   - Et felt kan først rammes, når det er "armeret": tidligst 400 ms efter visning og efter 200 ms uden ændring i feltets celler, og senest 900 ms efter visning (`ARM_MIN_MS`, `ARM_QUIET_MS`, `ARM_MAX_MS`). Det erstatter den faste nulstilling efter 200 ms i Approach 4. `SETTLE_MS` i `registerHit` gælder stadig.
+   - Afstand til siden: PO vælger 10-250 cm i trin på 5 cm (standard 40-110 cm). Den begrænses til vægområdet.
+   - Personfiguren: 20-150 cm bred og 50-250 cm høj (standard 56 × 175 cm). Kunden regnes som på plads, når mindst 25 % af figurens celler bevæger sig i 500 ms.
 
 **Afvigelser fra acceptkriterierne:**
 
