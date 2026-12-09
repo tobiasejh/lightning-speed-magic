@@ -5,23 +5,23 @@
 Udvid koordinationsprogrammet i Prism med to nye programmer og en hurtig opsætning pr. kunde, så Annika (PO) kan vælge et program, indtaste kundens højde og starte:
 
 1. **Squat** (funktionstest): ét blåt felt nede ved fødderne, som kunden rammer med hænderne i en squat. Ingen tidsgrænse og ingen reaktionstid. Resultatet er, hvor mange af et antal gentagelser kunden nåede.
-2. **Lydtest** (hjernerystelse): en kort lyd fra venstre, midt eller højre. Kunden peger mod lyden, og PO registrerer retningen. Ved dual task står der samtidig et tal på væggen, som kunden siger højt. Resultatet er rigtige ud af spillede, i alt og pr. retning.
+2. **Lydtest** (hjernerystelse): en kort lyd fra venstre, midt eller højre. Kunden peger mod lyden, og kameraet ser armen (opgave 12; først var det PO, der registrerede retningen). Ved dual task står der samtidig et tal på væggen, som kunden siger højt. Resultatet er rigtige ud af spillede, i alt og pr. retning.
 3. **Hurtig opsætning pr. kunde**: kundens højde styrer personfiguren og hånd-felterne. Behandleren kan justere, hvor hånd- og fodfelter og squat-feltet må komme. Intet om kunden gemmes.
 
 **Afgrænsning:**
 
 - Bygges på `feature/coordination-program` oven på canvasset `GGQPA-XXX-202612011257-[Feat]-wall-coordination-program.md` (synkroniseret 9. december 2026). `main` ændres ikke.
 - Det eksisterende program hedder i koden `"reach"` og på skærmen "Coordination". Det virker som før med de samme standardværdier.
-- Én væg, én projektor, ét kamera og én kunde, som før. Lydtesten bruger ikke kameraet.
+- Én væg, én projektor, ét kamera og én kunde, som før. Lydtesten bruger kameraet til at se armen (opgave 12).
 
 **Valgt i canvasset ud fra analysen, skal bekræftes af Annika** (analysen `GGQPA-XXX-202612092039-[Analysis]-squat-sound-test-customer-setup.md`, Åbne punkter):
 
 - "Det blå felt" er hånd-feltets farve (cyan, `#22d3ee`).
 - Squat-feltet står som standard 30 cm fra midten, skiftevis venstre og højre (første til venstre), med midten 20 cm over gulvet. 0 cm er mellem fødderne. Feltet bliver, til det rammes, og PO kan springe over. Standard 10 gentagelser og 3 s til at rejse sig. PO kan vælge, at felterne også kommer i skulderhøjde, blandet tilfældigt med felterne ved fødderne (opgave 11, standard: kun ved fødderne).
-- Lydtesten afspiller stereo (to højttalere eller hovedtelefoner) på computerens standardudgang. PO vælger venstre/højre eller venstre/midt/højre. PO registrerer, hvor kunden peger. Ingen lyd ved rigtigt og forkert. Standard 10 lyde og 1,5 s pause efter svar.
+- Lydtesten afspiller stereo (to højttalere eller hovedtelefoner) på computerens standardudgang. PO vælger venstre/højre eller venstre/midt/højre. Kameraet ser, hvor kunden peger, og PO's knapper er en reserve (opgave 12). Ingen lyd ved rigtigt og forkert. Standard 10 lyde og 1,5 s pause efter svar.
 - Kundens højde gemmes ikke. Showets personfigur bliver "standardperson". Højden styrer figurens højde (bredden skaleres med) og håndbåndet. Fodbåndet og squat-feltet følger ikke højden.
 
-**Acceptkriterier** (foreslået i analysen, tabel "Acceptance Criteria Coverage"): S1-S4, L1-L5 og K1-K4. Hvert kriterium er sporet til en opgave i Operations og en test.
+**Acceptkriterier** (foreslået i analysen, tabel "Acceptance Criteria Coverage"): S1-S4, L1-L5 og K1-K4. L2 og L5 er ændret, og L6 er tilføjet i analysens "Tilføjelse 9. december 2026". Hvert kriterium er sporet til en opgave i Operations og en test.
 
 ## Entities
 
@@ -155,7 +155,7 @@ RunState "1" *-- "1" Tally
    - `skipField` (fælles) afgør feltet som ikke nået og giver `miss`.
 
 3. **Lydtest (`src/lib/sound-test.ts`)**
-   - Ingen felter og intet kamera. `tick` laver én `Cue` ad gangen med en tilfældig retning blandt de valgte, højst to ens i træk, og giver `"cue"`.
+   - Ingen felter. (Kameraet bruges til at se armen, se opgave 12.) `tick` laver én `Cue` ad gangen med en tilfældig retning blandt de valgte, højst to ens i træk, og giver `"cue"`.
    - `answerCue(state, direction, now)` afgør lyden og starter pausen. Ingen events, altså ingen lyd ved rigtigt/forkert.
    - Ved dual task vises et nyt tal ved hver lyd efter den første (som felterne i koordinationsprogrammet).
 
@@ -268,7 +268,7 @@ Rækkefølgen følger afhængighederne. Hver opgave er færdig, når dens kriter
    - `validateSound(setup, surfaces): string[]`: kun `"Choose the surface that covers the measured wall area."`, når vægområdet mangler (figur og tal vises der). Kameraet kræves ikke (L5).
    - `formatSoundResult(state): string`: `"Correct r/p (Left a/b · Right c/d)"` med de valgte retninger i rækkefølgen venstre, midt, højre, og ved dual task `" · Numbers shown n"`.
    - `soundProgress(state): string`: `"Sound n of N"`.
-4. Completion: tests i `src/lib/sound-test.ts`'s `sound-test.test.ts`: første lyd efter pausen med `"cue"` (L1), aldrig tre ens i træk og kun valgte retninger (L1), næste lyd først efter svar og pause (L2), svar tælles rigtigt/forkert pr. retning, et svar uden lyd ignoreres, nyt tal ved hver lyd ved dual task (L3), resultatteksten (L4), validering uden kamera (L5), slut efter sidste lyd.
+4. Completion: tests i `src/lib/sound-test.ts`'s `sound-test.test.ts`: første lyd efter pausen med `"cue"` (L1), aldrig tre ens i træk og kun valgte retninger (L1), næste lyd først efter svar og pause (L2), svar tælles rigtigt/forkert pr. retning, et svar uden lyd ignoreres, nyt tal ved hver lyd ved dual task (L3), resultatteksten (L4), validering (L5, ændret i opgave 12), slut efter sidste lyd.
 
 ### 4. Create Module - `src/lib/programs.ts`
 
@@ -277,7 +277,7 @@ Rækkefølgen følger afhængighederne. Hver opgave er færdig, når dens kriter
 3. `PROGRAMS: Record<Program, ProgramRules>`:
    - `reach`: label "Coordination", `needsCamera: true`, `create = createRun`, `tick`, `validate = validateSetup`, `examples = reachExamples`, bånd for de valgte lemmer fra `placement`, zoner fra `sideZones`, fremskridt `"${formatClock(endsAt − now)} left"`, resultat `formatResult`.
    - `squat`: label "Squat", `needsCamera: true`, funktionerne fra opgave 2, ingen bånd og zoner.
-   - `sound`: label "Sound direction", `needsCamera: false`, funktionerne fra opgave 3, ingen eksempler, bånd og zoner.
+   - `sound`: label "Sound direction", `needsCamera: true` og `pointing: true` (ændret i opgave 12), funktionerne fra opgave 3, ingen eksempler, bånd og zoner.
 4. Completion: test i `src/lib/programs.test.ts`: hvert program kan oprettes, startes med `confirmPosition` og stoppes med `stopRun`, og `result` giver en tekst. `reach` giver samme tilstand som `createRun`.
 
 ### 5. Update Module - `src/lib/coordination-sounds.ts`
