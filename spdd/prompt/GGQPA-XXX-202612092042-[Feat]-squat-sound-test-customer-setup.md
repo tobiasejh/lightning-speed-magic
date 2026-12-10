@@ -422,6 +422,21 @@ Fra reviewet `spdd/review/GGQPA-XXX-202612092127-[Review]-squat-sound-test-custo
 7. Teksten ved højttalertesten nævner igen hovedtelefoner.
 8. **Ikke rettet, bevidst**: `validateSound` tager ikke `placement`, fordi hooket giver den opsætning, der allerede har kundens figur. Pegeområderne har ingen navne på kamerabilledet, fordi SVG'en er strakt (`preserveAspectRatio="none"`), og tekst ville blive forvrænget. Tegningen i Settings har navnene. En arm, der tages ned efter et svar, kan muligvis tælle som svar på næste lyd. Det afgøres ved afprøvningen i lokalet (opgave 9).
 
+### 14. Update Sound test - siddende kunde, afstand fra kroppen, svarlyd og præcision (10. december 2026)
+
+Synkroniseret fra koden efter en arbejdssession. Analysen er `spdd/analysis/GGQPA-XXX-202612101155-[Analysis]-sound-test-precision-seated-pointing.md`. Ændrer opgave 12 og Safeguard 1 og 5. 147 tests grønne.
+
+1. **Afstand fra kroppen**: `SoundSettings.gapCm` (standard 5 = `BODY_GAP_CM`, `SOUND_GAP_CM = { min: 0, max: 80, step: 5 }` i `pointing.ts`). Venstre: x fra midten − W/2 − gap − (`ARM_REACH_SHARE`·H − `BODY_GAP_CM`) til midten − W/2 − gap. Højre spejlet. Op: y fra hoved + gap til hoved + gap + (`UP_REACH_SHARE`·H − `BODY_GAP_CM`). Områderne beholder deres størrelse ved enhver afstand. Ved gap > `BODY_GAP_CM` siger `validatePointing` `"The wall area is too narrow to see the arms out to the side. Bring the fields closer to the body."`
+2. **Siddende kunde**: `SoundSettings.sitting` (standard `true`). `PointPose = { gapCm, sitting }`, `STANDING` som standard, og `bodyHeights(h, sitting)` giver `head`, `sideLow`, `sideHigh`. Stående: H, `SIDE_LOW_SHARE`·H, `SIDE_HIGH_SHARE`·H. Siddende: `SEAT_CM` (45) + `SEATED_HEAD_SHARE` (0,52)·H, `SEAT_CM` + `SEATED_SIDE_LOW_SHARE` (0,15)·H og hoved + `SEATED_ABOVE_HEAD_SHARE` (0,05)·H. `pointAreas`, `buildPointMasks` og `validatePointing` tager `PointPose` i stedet for kun retningerne, og `programs.ts`, `sound-test.ts` og hooket giver `settings.sound`.
+3. **Svarlyd**: `RunEvent` får `"answered"`. `answerCue` giver `events: ["answered"]` ved det første svar på en lyd, ens for rigtigt og forkert. `CueSounds` spiller to korte sinustoner (784 Hz 90 ms, 1175 Hz 140 ms), midt i stereobilledet og med `VOLUME`. Hooket spiller den som alle andre hændelser.
+4. **Bedre registrering af midten**:
+   - `UP_REACH_SHARE` 0,45 → 0,3, fordi en løftet arm når ca. 0,26·H over hovedet.
+   - `PointWatch` får `evidence` (udglattet andel og antal celler pr. område) og `at` (sidste billede). `readPointFrame` vægter hvert billede med `exp(−Δt / POINT_SMOOTH_MS)`, `POINT_SMOOTH_MS = 120`, og afgør kandidat, føring og hold på de udglattede værdier. Tærsklerne `POINT_MIN_CELLS`, `POINT_MIN_SHARE`, `POINT_LEAD`, `POINT_HOLD_MS` og `POINT_GAP_MS` er uændrede.
+5. **Skærmen**: `SoundBodyControls` i `ProgramSettings.tsx` med kontakten "Customer sits" og slideren "Distance from the body". Den vises i lydtestens Settings og på Run under "What the camera sees". Den er aktiv, når der ikke køres, og under positioning, og låst under kørslen. Pegeområderne på kamerabilledet følger med med det samme. Maskerne bygges igen ved Start (opgave 13.1).
+6. **Kamerakalibrering** (`CameraCalibration.tsx`): håndtag med sigtekorn og nummeret ved siden af, et forstørrelsesglas (5×, 180 px) med kryds på det valgte hjørne i det modsatte hjørne af billedet og piletaster (0,1 % af billedet, med Shift 1 %). Afbildningen med fire hjørner er uændret.
+7. Completion: tests for afstand (områderne flytter sig med samme størrelse, besked om at rykke tættere på), siddende kropshøjder, svarlyd ved rigtigt og forkert og ingen svarlyd uden ventende lyd, op-områdets nye højde og et svar på midten, selvom skulderen hvert tredje billede fører i sideområdet. Afprøvning i lokalet (opgave 9) skal bekræfte stolens højde, siddende andele og at midten registreres.
+8. **Kendt begrænsning**: linseforvrængning kan ikke rettes med fire hjørner. Felter midt i billedet kan ligge et par centimeter forkert. Næste skridt, hvis det er nødvendigt: kalibrering med flere punkter.
+
 ## Norms
 
 1. Som i det tidligere canvas: TypeScript strict, ingen `any`, engelsk UI-tekst, korte JSDoc-kommentarer, der forklarer hvorfor.
@@ -437,7 +452,7 @@ Fra reviewet `spdd/review/GGQPA-XXX-202612092127-[Review]-squat-sound-test-custo
    - Squat-felter løber aldrig ud. Kun ramt eller PO's spring over afgør dem. Resultatet indeholder ingen tider (S2, S4).
    - Lydtesten spiller én lyd ad gangen. Næste lyd kommer først efter svar og pause. Kun det første svar på en lyd tæller (L2).
    - Samme retning højst to gange i træk.
-   - Lydtesten giver ingen lyd ved rigtigt eller forkert.
+   - Lydtesten giver ingen lyd, der afslører rigtigt eller forkert. Svarlyden er ens for begge og spilles midt i stereobilledet (opgave 14.3).
 2. **Kundedata**
    - Kundens højde og justeringer ligger kun i `RunSettings.customer` i React-state. De gemmes aldrig i showet, i fortrydelseshistorikken, i `localStorage` eller i logs. "New customer" og åbning af et andet show nulstiller dem (K3).
    - Showets `personWidthCm`/`personHeightCm` ændres kun fra "Width" og "Save as standard" i afsnittet "Person" i Setup, aldrig af sig selv, når kundens højde ændres.
@@ -450,6 +465,7 @@ Fra reviewet `spdd/review/GGQPA-XXX-202612092127-[Review]-squat-sound-test-custo
    - Kundens højde 90-220 cm. Håndbånd 120-170 cm ved 175 cm, skaleret med højden. Fodbånd 10-35 cm.
    - Squat: 10 gentagelser (1-30), feltets midte 20 cm over gulvet (10-120), 30 cm fra midten (0-100), 3 s til at rejse sig (1-10 s).
    - Lydtest: 10 lyde (3-30), venstre/højre som standard, 1,5 s pause efter svar, tre støjstød på 60 ms.
+   - Lydtest (opgave 14): kunden sidder som standard, stol 45 cm, afstand fra kroppen 5 cm (0-80), op-området 0,3 × højden over hovedet.
 6. **Fejlhåndtering**: problemer vises som korte sætninger, og Start er deaktiveret med grunden synlig. Teksterne i opgave 1-3 bruges ordret.
 7. **Tekniske begrænsninger**
    - Squat-felter registreres som bevægelse foran feltet. Ben og krop kan give ramt (opgave 9).
