@@ -168,6 +168,7 @@ export function useCoordinationRun(args: Args): CoordinationRun {
           wall.corners,
           directionsOf(settings.sound.directions),
           settings.dualTask,
+          settings.sound,
         );
         const masksList = masks ? Object.values(masks) : [];
         if (!masks || masksList.some((mask) => maskSize(mask) < POINT_MIN_CELLS)) {
@@ -293,6 +294,7 @@ export function useCoordinationRun(args: Args): CoordinationRun {
             wallSurface.corners,
             directionsOf(settingsNow.sound.directions),
             settingsNow.dualTask,
+            settingsNow.sound,
           )
         : null;
     pointRef.current = null;

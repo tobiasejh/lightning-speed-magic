@@ -123,7 +123,8 @@ export type Difficulty = "easy" | "normal" | "hard";
 /** positioning: the person figure is up until the PO starts the run */
 export type RunPhase = "positioning" | "running" | "finished";
 /** cue: play the sound test's sound from `state.cue.direction` */
-export type RunEvent = "start" | "hit" | "miss" | "end" | "cue";
+/** "answered": the sound test saw an answer, right or wrong alike */
+export type RunEvent = "start" | "hit" | "miss" | "end" | "cue" | "answered";
 
 export type Range = { min: number; max: number };
 
@@ -174,6 +175,10 @@ export type SoundSettings = {
   /** how many sounds */
   count: number;
   directions: DirectionSet;
+  /** space between the person figure and the pointing areas, in cm (SOUND_GAP_CM) */
+  gapCm: number;
+  /** the customer sits on a chair: the pointing areas follow a seated body */
+  sitting: boolean;
 };
 
 export type RunSettings = {
@@ -459,7 +464,7 @@ export const defaultSettings = (): RunSettings => ({
   customer: emptyCustomer(),
   // squat and sound defaults live here so the rules modules can import this one, not each other
   squat: { reps: 10, heightCm: 20, sideCm: 30, restMs: 3000, levels: "feet" },
-  sound: { count: 10, directions: "two" },
+  sound: { count: 10, directions: "two", gapCm: 5, sitting: true },
   limbs: "both",
   difficulty: "normal",
   fieldMs: 2500,

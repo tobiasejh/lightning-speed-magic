@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { GRID_H, GRID_W } from "./motion";
 import {
   BODY_GAP_CM,
+  SEATED_HEAD_SHARE,
+  SEAT_CM,
   POINT_GAP_MS,
   POINT_HOLD_MS,
   POINT_SETTLE_MS,
@@ -62,7 +64,55 @@ describe("pointAreas", () => {
     // the figure is 60 cm wide in the middle (130-190 cm); the arm reaches 81 cm
     expect(left).toEqual({ left: 49, right: 130 - BODY_GAP_CM, bottom: 90, top: 189 });
     expect(right).toEqual({ left: 190 + BODY_GAP_CM, right: 271, bottom: 90, top: 189 });
-    expect(middle).toEqual({ left: 120, right: 200, bottom: 185, top: 240 });
+    // up: from just above the head as far as a raised arm reaches, 0.3 of the height
+    expect(middle).toEqual({ left: 120, right: 200, bottom: 185, top: 234 });
+  });
+
+  it("moves the areas away from the body with the distance, keeping their size", () => {
+    const near = pointAreas(setup, [...all]) as Record<(typeof all)[number], Area>;
+    const far = pointAreas(setup, [...all], { gapCm: BODY_GAP_CM + 20, sitting: false }) as Record<
+      (typeof all)[number],
+      Area
+    >;
+    expect(far.left).toEqual({
+      ...near.left,
+      left: near.left.left - 20,
+      right: near.left.right - 20,
+    });
+    expect(far.right).toEqual({
+      ...near.right,
+      left: near.right.left + 20,
+      right: near.right.right + 20,
+    });
+    expect(far.middle.bottom).toBe(near.middle.bottom + 20);
+    // right up against the body
+    expect(pointAreas(setup, ["left"], { gapCm: 0, sitting: false }).left!.right).toBe(130);
+  });
+
+  it("asks to bring the fields closer when they no longer fit beside the person", () => {
+    // 200 cm wide: 80 cm beside a 60 cm figure is past the edge of the wall area
+    const narrower = { ...setup, widthCm: 200 };
+    expect(validatePointing(narrower, ["left", "right"])).toEqual([]);
+    expect(validatePointing(narrower, ["left", "right"], { gapCm: 80, sitting: false })).toEqual([
+      "The wall area is too narrow to see the arms out to the side. Bring the fields closer to the body.",
+    ]);
+  });
+
+  it("follows a seated body: the fields lower down, Up just above the seated head", () => {
+    const seated = pointAreas(setup, [...all], { gapCm: BODY_GAP_CM, sitting: true }) as Record<
+      (typeof all)[number],
+      Area
+    >;
+    const standing = pointAreas(setup, [...all]) as Record<(typeof all)[number], Area>;
+    // 180 cm person on a 45 cm seat: head at 45 + 0.52 * 180 = 138.6 cm
+    const head = SEAT_CM + SEATED_HEAD_SHARE * 180;
+    expect(seated.middle.bottom).toBeCloseTo(head + BODY_GAP_CM);
+    expect(seated.left.bottom).toBeCloseTo(SEAT_CM + 0.15 * 180);
+    expect(seated.left.top).toBeGreaterThan(head);
+    expect(seated.left.top).toBeLessThan(standing.left.top);
+    // as far out to the side as standing: the arms are as long
+    expect(seated.left.left).toBe(standing.left.left);
+    expect(seated.right.right).toBe(standing.right.right);
   });
 
   it("only has the chosen directions and leaves out what does not fit", () => {
@@ -132,6 +182,23 @@ describe("readPointFrame", () => {
       expect(read.direction).toBeNull();
       watch = read.watch;
     }
+  });
+
+  it("answers the middle although the shoulder flickers in a side area while the arm goes up", () => {
+    // a thin arm fills a fifth of the area above the head...
+    const arm = moving(masks.middle!, 0.2);
+    // ...and every third frame the shoulder moves a lot beside the body
+    const flicker = moving(masks.middle!, 0.2);
+    moving(masks.left!, 0.5).forEach((v, i) => v && (flicker[i] = 1));
+    let watch = watchPointing(1, 0);
+    let answer: string | null = null;
+    let frame = 0;
+    for (let now = POINT_SETTLE_MS; now < 1500 && !answer; now += 40, frame++) {
+      const read = readPointFrame(watch, masks, frame % 3 === 2 ? flicker : arm, now);
+      watch = read.watch;
+      answer = read.direction;
+    }
+    expect(answer).toBe("middle");
   });
 
   it("starts over after a pause in the movement", () => {

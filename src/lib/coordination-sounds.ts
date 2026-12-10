@@ -6,7 +6,7 @@ type Tone = { hz: number; ms: number; type: OscillatorType; fade: "short" | "lon
 type CueEvent = Exclude<RunEvent, "cue">;
 
 /**
- * The four cues of the coordination programs. Made here with oscillators, so there are no
+ * The cues of the coordination programs. Made here with oscillators, so there are no
  * sound files and nothing to license. Played on the computer's default output in a context
  * of their own, apart from the room sound of the show.
  */
@@ -16,6 +16,12 @@ const CUES: Record<CueEvent, Tone[]> = {
     { hz: 880, ms: 120, type: "sine", fade: "long" },
   ],
   hit: [{ hz: 1046, ms: 150, type: "sine", fade: "short" }],
+  // the sound test saw the arm: the same for right and wrong, so it says nothing about the
+  // answer, only that the arm can come down. A pure tone, unlike the test's bursts of noise.
+  answered: [
+    { hz: 784, ms: 90, type: "sine", fade: "short" },
+    { hz: 1175, ms: 140, type: "sine", fade: "short" },
+  ],
   miss: [{ hz: 180, ms: 300, type: "sawtooth", fade: "long" }],
   end: [
     { hz: 880, ms: 160, type: "sine", fade: "long" },

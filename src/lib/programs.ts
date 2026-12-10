@@ -126,7 +126,8 @@ const sound: ProgramRules = {
     "No need to touch the computer: the camera sees the arm. Nothing is said about right or wrong.",
   needsCamera: true,
   pointing: true,
-  areas: (setup, settings) => pointAreas(setup, directionsOf(settings.sound.directions)),
+  areas: (setup, settings) =>
+    pointAreas(setup, directionsOf(settings.sound.directions), settings.sound),
   create: createSound,
   tick: tickSound,
   validate: (setup, settings, surfaces, camera) => validateSound(setup, settings, surfaces, camera),

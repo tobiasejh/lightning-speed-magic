@@ -129,9 +129,9 @@ export const tickSound = (
 
 /**
  * Where the customer pointed, seen by the camera or pressed by the PO. Only the first answer
- * to a sound counts; the next
- * sound follows after the pause. No sound for right or wrong: it would be a sound from a
- * direction too.
+ * to a sound counts; the next sound follows after the pause. The "answered" cue tells the
+ * customer the arm was seen and can come down. It is the same for right and wrong, and comes
+ * from both speakers alike, so it gives nothing away.
  */
 export const answerCue = (state: RunState, direction: Direction, now: number): Step => {
   const { cue } = state;
@@ -153,7 +153,7 @@ export const answerCue = (state: RunState, direction: Direction, now: number): S
         },
       },
     },
-    events: [],
+    events: ["answered"],
   };
 };
 
@@ -165,7 +165,7 @@ export const validateSound = (
   camera: CameraConfig,
 ): string[] => [
   ...validateWallAndCamera(setup, surfaces, camera),
-  ...validatePointing(setup, directionsOf(settings.sound.directions)),
+  ...validatePointing(setup, directionsOf(settings.sound.directions), settings.sound),
 ];
 
 /** The result, such as "Correct 8/10 (Left 4/5 · Right 4/5) · Numbers shown 10". */

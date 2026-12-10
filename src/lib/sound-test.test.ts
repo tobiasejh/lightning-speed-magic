@@ -181,16 +181,27 @@ describe("answerCue", () => {
     expect(formatSoundResult(state)).toBe("Correct 2/3 (Left 1/1 · Middle 1/1 · Right 0/1)");
   });
 
+  it("plays the same answered cue for right and wrong, so the arm can come down", () => {
+    const rng = seeded();
+    const base = started(settings(), rng);
+    const waiting: RunState = { ...base, cue: { id: 1, direction: "left", playedAt: 0 } };
+    expect(answerCue(waiting, "left", 500).events).toEqual(["answered"]);
+    expect(answerCue(waiting, "right", 500).events).toEqual(["answered"]);
+    // nothing waiting, nothing to confirm
+    expect(answerCue(base, "left", 500).events).toEqual([]);
+  });
+
   it("ignores an answer when no sound is waiting", () => {
     const rng = seeded();
     const state = started(settings(), rng);
     expect(answerCue(state, "left", 100)).toEqual({ state, events: [] });
   });
 
-  it("gives no sound for right or wrong", () => {
+  it("gives no sound for right or wrong: both get the same answered cue", () => {
     const rng = seeded();
     const state = tickSound(started(settings(), rng), setup, SOUND_PAUSE_MS, rng).state;
-    expect(answerCue(state, "right", 2000).events).toEqual([]);
+    expect(answerCue(state, "right", 2000).events).toEqual(["answered"]);
+    expect(answerCue(state, "left", 2000).events).toEqual(["answered"]);
   });
 });
 
@@ -236,13 +247,18 @@ describe("validateSound", () => {
   });
 
   it("needs room above the head for the middle", () => {
-    // a 175 cm figure on a 200 cm wall: the area above the head starts at 180 cm
-    expect(validateSound(setup, settings({ directions: "three" }), [wall], camera)).toEqual([]);
+    // standing, a 175 cm figure on a 200 cm wall: the area above the head starts at 180 cm
+    const standing = { directions: "three", sitting: false } as const;
+    expect(validateSound(setup, settings(standing), [wall], camera)).toEqual([]);
     const low = { ...setup, heightCm: 185 };
-    expect(validateSound(low, settings({ directions: "three" }), [wall], camera)).toEqual([
+    expect(validateSound(low, settings(standing), [wall], camera)).toEqual([
       "The wall area does not reach above the customer's head, so the camera cannot see Middle. Use left and right, or a taller wall area.",
     ]);
-    expect(validateSound(low, settings({ directions: "two" }), [wall], camera)).toEqual([]);
+    expect(
+      validateSound(low, settings({ directions: "two", sitting: false }), [wall], camera),
+    ).toEqual([]);
+    // seated, the head is much lower, so the same low wall has room above it
+    expect(validateSound(low, settings({ directions: "three" }), [wall], camera)).toEqual([]);
   });
 });
 

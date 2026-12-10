@@ -4,6 +4,7 @@ import type { ComponentType } from "react";
 import { LabeledRow } from "@/components/common/LabeledRow";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
 import {
   DURATION_S,
   FIELD_MS,
@@ -24,6 +25,7 @@ import {
   type Range,
   type SquatLevels,
 } from "@/lib/coordination";
+import { SOUND_GAP_CM } from "@/lib/pointing";
 import { SOUND_COUNT } from "@/lib/sound-test";
 import {
   SHOULDER_LIMITS_CM,
@@ -379,6 +381,50 @@ function SquatSettings({ run, setup, locked }: PanelProps) {
   );
 }
 
+/**
+ * Whether the customer sits, and how far from the body the Left, Right and Up fields are.
+ * They may still change while the figure is up, so the PO can fit the fields to the customer
+ * in place before Start.
+ */
+export function SoundBodyControls({ run, locked }: { run: CoordinationRun; locked: boolean }) {
+  const { settings, setSettings, positioning } = run;
+  const sound = settings.sound;
+  const disabled = locked && !positioning;
+  return (
+    <>
+      <Row
+        label="Customer sits"
+        hint="On a chair on the person figure: the fields follow a seated body, lower down"
+      >
+        <Switch
+          checked={sound.sitting}
+          disabled={disabled}
+          aria-label="Customer sits"
+          onCheckedChange={(sitting) => setSettings({ sound: { ...settings.sound, sitting } })}
+        />
+      </Row>
+      <LabeledRow
+        label="Distance from the body"
+        value={`${sound.gapCm} cm`}
+        hint="Moves the Left and Right fields out to the side and the Up field higher. Can be changed while the customer is on the figure, before Start."
+      >
+        <Slider
+          title="Set how far from the person the fields are"
+          thumbLabel="Distance from the body"
+          value={[sound.gapCm]}
+          min={SOUND_GAP_CM.min}
+          max={SOUND_GAP_CM.max}
+          step={SOUND_GAP_CM.step}
+          disabled={disabled}
+          onValueChange={([v]) => {
+            if (v !== undefined) setSettings({ sound: { ...settings.sound, gapCm: v } });
+          }}
+        />
+      </LabeledRow>
+    </>
+  );
+}
+
 function SoundSettings({ run, locked }: PanelProps) {
   const { settings, setSettings } = run;
   const sound = settings.sound;
@@ -407,6 +453,7 @@ function SoundSettings({ run, locked }: PanelProps) {
           }}
         />
       </LabeledRow>
+      <SoundBodyControls run={run} locked={locked} />
       <Row
         label="Test the speakers"
         hint="Use two speakers to the left and right of the customer, or headphones. The camera sees the arm: out to the left, out to the right, or up for the middle."

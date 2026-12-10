@@ -44,7 +44,7 @@ import { PersonSettings } from "./PersonSettings";
 import { ProgramBar } from "./ProgramBar";
 import { clampTo } from "./format";
 import { CmField, DiagramPanel, Row, Section } from "./parts";
-import { ProgramSettings } from "./ProgramSettings";
+import { ProgramSettings, SoundBodyControls } from "./ProgramSettings";
 import type { CoordinationRun } from "./useCoordinationRun";
 import { WallDiagram } from "./WallDiagram";
 
@@ -428,6 +428,7 @@ export function CoordinationScreen({
                   person={positioning}
                   personInPlace={inPlace}
                 />
+                {rules.pointing && <SoundBodyControls run={run} locked={locked} />}
               </Section>
             )}
 
