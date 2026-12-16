@@ -27,7 +27,9 @@ import {
   Scissors,
   Spline,
   Trash2,
+  TriangleAlert,
   Upload,
+  Video,
   Gauge,
   type LucideIcon,
 } from "lucide-react";
@@ -73,8 +75,16 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LabeledRow } from "@/components/common/LabeledRow";
+import { CameraCalibration } from "@/components/sensing/CameraCalibration";
+import { CameraPanel } from "@/components/sensing/CameraPanel";
+import { MotionHighlights } from "@/components/sensing/MotionHighlights";
+import { useCameraTracking } from "@/components/sensing/useCameraTracking";
+import { CoordinationScreen } from "@/components/coordination/CoordinationScreen";
+import { useCoordinationRun } from "@/components/coordination/useCoordinationRun";
+import { coordinationWallSurface } from "@/lib/coordination";
 import { supabase } from "@/integrations/supabase/client";
 import { MicAnalyser, silentLevels, type AudioLevelProvider } from "@/lib/audio";
+import { CALIBRATION_PATTERN, calibrationSurface } from "@/lib/motion";
 import { formatTime } from "@/lib/format";
 import {
   panStageTransform,
@@ -118,17 +128,23 @@ import {
   SOUND_COLORS,
   defaultGlobals,
   defaultBlend,
+  defaultCamera,
   defaultOutputs,
   defaultRegion,
   defaultRoom,
   defaultReverb,
   upgradeReverb,
+  upgradeCamera,
+  defaultCoordination,
+  upgradeCoordination,
+  type CoordinationSetup,
   splitOutputsEvenly,
   upgradeOutput,
   upgradeRoom,
   BLANK_SOURCE,
   mediaElements,
   mediaMeta,
+  type CameraConfig,
   type Globals,
   type MediaItem,
   type OutputScreen,
@@ -294,6 +310,9 @@ export function Studio() {
   const [testPattern, setTestPattern] = useState<TestPattern>("grid");
 
   const [outputs, setOutputs] = useState<OutputScreen[]>(defaultOutputs);
+  const [camera, setCamera] = useState<CameraConfig>(defaultCamera);
+  const [calibrating, setCalibrating] = useState(false);
+  const [coordination, setCoordination] = useState<CoordinationSetup>(defaultCoordination);
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [cues, setCues] = useState<TimelineCue[]>([]);
   const [timelineTracks, setTimelineTracks] = useState<TimelineTrack[]>(defaultTimelineTracks);
@@ -616,6 +635,38 @@ export function Studio() {
     [surfaces, timelineSurfaceSources, timelineDrivesSurfaces],
   );
 
+  // Movement the camera sees is a live reading, like the microphone level: it never goes
+  // into the show, the undo history or a save.
+  const tracking = useCameraTracking(camera, outputs, surfaces);
+  const { start: startCamera } = tracking;
+  const patchCamera = useCallback(
+    (patch: Partial<CameraConfig>) => setCamera((current) => ({ ...current, ...patch })),
+    [],
+  );
+  // without a picture there is nothing to put the points on
+  useEffect(() => {
+    if (!tracking.on) setCalibrating(false);
+  }, [tracking.on]);
+
+  // The coordination program: its setup is saved with the show, a customer's run never is.
+  const coordinationRun = useCoordinationRun({
+    setup: coordination,
+    surfaces,
+    outputs,
+    camera,
+    tracking,
+    channel: channelRef,
+    // an open pairing code keeps a Supabase channel open, and nothing may leave the computer
+    paired: pairCode !== null,
+    onBeforeStart: () => {
+      if (showPlaying) pauseShow();
+      setCalibrating(false);
+    },
+  });
+  const { reset: resetCoordinationRun } = coordinationRun;
+  // another show means another setup: the last customer's result goes
+  useEffect(() => resetCoordinationRun(), [projectId, resetCoordinationRun]);
+
   const surfaceVideoOwners = useMemo(() => videoOwners(displaySurfaces), [displaySurfaces]);
   const stageGlobals = useMemo(
     () =>
@@ -781,6 +832,12 @@ export function Studio() {
       setSurfaces(project.surfaces.map(upgradeSurface));
       setSelectedId(project.surfaces[0]?.id ?? null);
       setOutputs(project.outputs?.length ? project.outputs.map(upgradeOutput) : defaultOutputs());
+      const nextCamera = upgradeCamera(project.camera);
+      setCamera(nextCamera);
+      setCoordination(upgradeCoordination(project.coordination));
+      setCalibrating(false);
+      // a missing camera is reported in the Camera section; the show opens either way
+      if (nextCamera.autoStart) void startCamera(nextCamera);
       setScenes(project.scenes ?? []);
       setCues(project.timeline ?? []);
       setTimelineTracks(
@@ -833,7 +890,7 @@ export function Studio() {
       localStorage.setItem(LAST_KEY, project.id);
       if (channelRef.current) sendMedia(channelRef.current, items);
     },
-    [engine, setShowTimeNow],
+    [engine, setShowTimeNow, startCamera],
   );
 
   useEffect(() => {
@@ -875,10 +932,14 @@ export function Studio() {
       timelineTracks,
       timelineClips,
       soundPaths,
+      camera,
+      coordination,
       selectedClipId,
       activePathId,
     }),
     [
+      camera,
+      coordination,
       selectedClipId,
       activePathId,
       projectId,
@@ -955,16 +1016,76 @@ export function Studio() {
     setSavedAt(null);
   };
 
+  /**
+   * A ready show for the coordination program: one wall surface over the camera's projector
+   * and the setup pointing at it. The camera calibration comes along, since it belongs to
+   * where the camera hangs, not to a show.
+   */
+  const newCoordinationShow = async () => {
+    const nextOutputs = defaultOutputs();
+    const keepCamera = nextOutputs.some((o) => o.id === camera.outputId);
+    const nextCamera = keepCamera ? camera : defaultCamera();
+    const output = nextOutputs.find((o) => o.id === nextCamera.outputId) ?? nextOutputs[0];
+    const wall = coordinationWallSurface(
+      `s${Date.now()}w`,
+      output?.id ?? "out1",
+      output?.region ?? defaultRegion(),
+    );
+    const p: Project = {
+      id: `p${Date.now()}`,
+      name: "Coordination program",
+      updatedAt: Date.now(),
+      surfaces: [wall],
+      globals: defaultGlobals(),
+      media: [],
+      sounds: [],
+      room: defaultRoom(),
+      reverb: defaultReverb(),
+      testPattern: "off",
+      outputs: nextOutputs,
+      scenes: [],
+      timeline: [],
+      timelineTracks: defaultTimelineTracks(),
+      timelineClips: [],
+      soundPaths: [],
+      camera: nextCamera,
+      coordination: { ...defaultCoordination(), wallSurfaceId: wall.id },
+    };
+    await applyProject(p, new Map());
+    // saved straight away, so it is in the list of shows for the next time
+    await persist(p);
+    setView("coordination");
+  };
+
+  /** A surface over the camera's projector, used as the wall area from now on. */
+  const addCoordinationWall = () => {
+    const output = outputs.find((o) => o.id === camera.outputId) ?? outputs[0];
+    const wall = coordinationWallSurface(
+      `s${Date.now()}w`,
+      output?.id ?? "out1",
+      output?.region ?? defaultRegion(),
+    );
+    setSurfaces((prev) => [...prev, wall]);
+    setSelectedId(wall.id);
+    setCoordination((prev) => ({ ...prev, wallSurfaceId: wall.id }));
+  };
+
   // ----- output windows -----
+  // While calibrating, the projector the camera looks at shows a test pattern over its whole
+  // picture. It is only put into what the projectors get, so the show itself stays untouched.
+  const calibrationLayer = useMemo(
+    () => (calibrating ? calibrationSurface(camera, outputs) : null),
+    [calibrating, camera, outputs],
+  );
   const snapshot = useMemo<OutputSnapshot>(
     () => ({
-      surfaces: displaySurfaces,
+      surfaces: calibrationLayer ? [calibrationLayer, ...displaySurfaces] : displaySurfaces,
       globals,
-      testPattern,
+      testPattern: calibrationLayer ? CALIBRATION_PATTERN : testPattern,
       media: media.map(({ url: _url, ...rest }) => rest),
       outputs,
     }),
-    [displaySurfaces, globals, testPattern, media, outputs],
+    [calibrationLayer, displaySurfaces, globals, testPattern, media, outputs],
   );
 
   function sendMedia(ch: BroadcastChannel, items: MediaItem[]) {
@@ -2136,6 +2257,37 @@ export function Studio() {
           </LabeledRow>
         </CollapsibleSection>
 
+        {/* Camera */}
+        <CollapsibleSection
+          title="Camera"
+          icon={Video}
+          contentClassName="space-y-3"
+          highlighted={view === "stage"}
+          // visible with the section closed, since a show can open with its camera missing
+          action={
+            tracking.missing !== null || tracking.error ? (
+              <span
+                className="grid size-7 place-items-center text-destructive"
+                title="The camera did not start. Open this section for details."
+              >
+                <TriangleAlert className="size-4" />
+              </span>
+            ) : undefined
+          }
+        >
+          <CameraPanel
+            tracking={tracking}
+            camera={camera}
+            onCamera={patchCamera}
+            outputs={outputs}
+            surfaces={surfaces}
+            onCalibrate={() => {
+              setView("stage");
+              setCalibrating(true);
+            }}
+          />
+        </CollapsibleSection>
+
         {/* Look */}
         <CollapsibleSection
           title="Look"
@@ -3089,6 +3241,9 @@ export function Studio() {
                 Show mode: the preview is off. Projector windows keep running.
               </p>
             )}
+            {view === "stage" && !fullscreen && (
+              <MotionHighlights surfaces={surfaces} activeIds={tracking.activeIds} stage={stage} />
+            )}
             {dropTarget && view === "stage" && (
               <div className="pointer-events-none absolute inset-0 z-40">
                 <svg className="absolute inset-0 size-full">
@@ -3164,6 +3319,29 @@ export function Studio() {
                     sounds={sounds}
                     room={room}
                     onClips={setTimelineClips}
+                  />
+                </div>
+              </div>
+            )}
+            {view === "coordination" && !fullscreen && (
+              <div className="absolute inset-0 z-30 min-w-0 overflow-y-auto bg-background p-4 lg:p-6">
+                <div className="mx-auto w-full max-w-[72rem]">
+                  <CoordinationScreen
+                    setup={coordination}
+                    onSetup={(patch) => setCoordination((prev) => ({ ...prev, ...patch }))}
+                    surfaces={surfaces}
+                    run={coordinationRun}
+                    cameraOn={tracking.on}
+                    cameraCalibrated={!!camera.corners}
+                    onCalibrate={() => {
+                      setView("stage");
+                      setCalibrating(true);
+                    }}
+                    tracking={tracking}
+                    camera={camera}
+                    outputs={outputs}
+                    onAddWallSurface={addCoordinationWall}
+                    onNewShow={() => void newCoordinationShow()}
                   />
                 </div>
               </div>
@@ -3346,6 +3524,23 @@ export function Studio() {
               </>
             )}
           </div>
+          {calibrating && view === "stage" && !fullscreen && (
+            <CameraCalibration
+              tracking={tracking}
+              camera={camera}
+              outputs={outputs}
+              onSave={(corners) => {
+                // the calibration belongs to this camera, so the show asks for it next time
+                patchCamera({
+                  corners,
+                  deviceId: tracking.deviceId,
+                  deviceLabel: tracking.deviceLabel,
+                });
+                setCalibrating(false);
+              }}
+              onCancel={() => setCalibrating(false)}
+            />
+          )}
         </div>
       </main>
     </div>
