@@ -35,7 +35,16 @@ export type CameraTracking = {
   startWith: (deviceId: string | undefined) => Promise<void>;
   stop: () => void;
   toggle: () => void;
+  /**
+   * Hears every analysed frame: 1 for each grid cell with movement. Returns the function that
+   * stops listening. Lets other parts read the same camera without a second analysis.
+   */
+  subscribe: (listener: FrameListener) => () => void;
+  /** The next analysed frame becomes the background. */
+  rebase: () => void;
 };
+
+export type FrameListener = (cells: Uint8Array, now: number) => void;
 
 const errorName = (error: unknown) =>
   typeof error === "object" && error && "name" in error ? String(error.name) : "";
@@ -68,6 +77,16 @@ export function useCameraTracking(
   const [missing, setMissing] = useState<string | null>(null);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [activeIds, setActiveIds] = useState<string[]>([]);
+  const listeners = useRef(new Set<FrameListener>());
+
+  const subscribe = useCallback((listener: FrameListener) => {
+    listeners.current.add(listener);
+    return () => {
+      listeners.current.delete(listener);
+    };
+  }, []);
+
+  const rebase = useCallback(() => sensor.current?.rebase(), []);
 
   const zones = useMemo(() => buildZoneMap(camera, outputs, surfaces), [camera, outputs, surfaces]);
   const latest = useRef({ zones, surfaces, sensitivity: camera.sensitivity });
@@ -189,6 +208,7 @@ export function useCameraTracking(
       raf = requestAnimationFrame(tick);
       const { zones: map, surfaces: list, sensitivity } = latest.current;
       if (!sensor.current?.sample(now, sensitivity)) return;
+      for (const listener of listeners.current) listener(sensor.current.cells, now);
       if (map) {
         if (counts.length !== list.length) counts = new Uint16Array(list.length);
         countMotion(sensor.current.cells, map, counts);
@@ -226,5 +246,7 @@ export function useCameraTracking(
     startWith,
     stop,
     toggle,
+    subscribe,
+    rebase,
   };
 }

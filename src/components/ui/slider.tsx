@@ -5,10 +5,12 @@ import { cn } from "@/lib/utils";
 
 type SliderProps = React.ComponentPropsWithoutRef<typeof SliderPrimitive.Root> & {
   thumbLabel?: string;
+  /** labels for the thumbs of a range slider, one per value */
+  thumbLabels?: string[];
 };
 
 const Slider = React.forwardRef<React.ElementRef<typeof SliderPrimitive.Root>, SliderProps>(
-  ({ className, thumbLabel, ...props }, ref) => (
+  ({ className, thumbLabel, thumbLabels, ...props }, ref) => (
     <SliderPrimitive.Root
       ref={ref}
       className={cn("relative flex w-full touch-none select-none items-center", className)}
@@ -17,10 +19,13 @@ const Slider = React.forwardRef<React.ElementRef<typeof SliderPrimitive.Root>, S
       <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-primary/20">
         <SliderPrimitive.Range className="absolute h-full bg-primary" />
       </SliderPrimitive.Track>
-      <SliderPrimitive.Thumb
-        aria-label={thumbLabel}
-        className="block h-4 w-4 rounded-full border border-primary/50 bg-background shadow transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-      />
+      {(props.value ?? props.defaultValue ?? [0]).map((_, i) => (
+        <SliderPrimitive.Thumb
+          key={i}
+          aria-label={thumbLabels?.[i] ?? thumbLabel}
+          className="block h-4 w-4 rounded-full border border-primary/50 bg-background shadow transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+        />
+      ))}
     </SliderPrimitive.Root>
   ),
 );
