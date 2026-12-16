@@ -57,7 +57,14 @@ export class MicAnalyser {
     const Ctx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx();
+    // The mic is only analysed, never heard, so its context needs no sound card output.
+    // Without one, it does not open a second output stream next to the show's audio.
+    let ctx: AudioContext;
+    try {
+      ctx = new Ctx({ sinkId: { type: "none" } } as AudioContextOptions);
+    } catch {
+      ctx = new Ctx();
+    }
     const src = ctx.createMediaStreamSource(stream);
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 1024;

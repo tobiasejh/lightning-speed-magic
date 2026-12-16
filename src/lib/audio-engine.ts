@@ -1,4 +1,11 @@
 import { LEVEL_SAMPLE_MS, bandLevels, silentLevels, type AudioLevels } from "./audio";
+import {
+  DEFAULT_BUFFER_SIZE,
+  DropoutDetector,
+  latencyHintFor,
+  type AudioStats,
+  type BufferSize,
+} from "./audio-monitor";
 import { insertLimiter } from "./limiter";
 import { ReverbBus } from "./reverb";
 import { shCoefficients } from "./sh";
@@ -15,6 +22,9 @@ import {
 const CH = 16; // 3rd order ACN channel count
 
 const orderOf = (acn: number) => Math.floor(Math.sqrt(acn));
+
+/** crossfade between an old and a new speaker decoder, seconds */
+const DECODER_FADE = 0.05;
 
 type SourceGraph = {
   item: SoundItem;
@@ -56,17 +66,37 @@ export class SpatialEngine {
   private masterSampledAt = 0;
   private sources = new Map<string, SourceGraph>();
   private decoderNodes: AudioNode[] = [];
+  /** the current decoder's output: faded in when built, out when replaced */
+  private decoderOut: GainNode | null = null;
+  /** replaced decoders still fading out */
+  private retiringDecoders = new Map<ReturnType<typeof setTimeout>, AudioNode[]>();
   private decoderKey = "";
+  /** the last target sent to each per-source parameter, so unchanged ones are skipped */
+  private targets = new WeakMap<AudioParam, number>();
   private room: RoomConfig;
   maxChannels: number;
+  /** null until the limiter worklet has loaded (or for good, when the browser cannot) */
+  private limiter: AudioWorkletNode | null = null;
+  private dropouts = new DropoutDetector();
+  private monitor: ReturnType<typeof setInterval>;
+  /** the buffer size this engine was started with; changing it means a new engine */
+  readonly bufferSize: BufferSize;
 
-  constructor(room: RoomConfig, reverb: ReverbConfig = defaultReverb(), reverbNeeded = false) {
+  constructor(
+    room: RoomConfig,
+    reverb: ReverbConfig = defaultReverb(),
+    reverbNeeded = false,
+    bufferSize: BufferSize = DEFAULT_BUFFER_SIZE,
+  ) {
     const Ctx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    // Larger audio buffers mean far fewer wake-ups of the audio thread. A show has no live
-    // instrument to keep up with, so the extra few tens of milliseconds cost nothing.
-    this.ctx = new Ctx({ latencyHint: "playback" });
+    // The buffer size works like a DAW's: a bigger buffer gives the audio thread more time
+    // to get through a heavy moment (many sources, long reverb) before the sound card runs
+    // dry, at the cost of the sound starting a little later. A show has no live instrument
+    // to keep up with, so a few tens of milliseconds cost little.
+    this.bufferSize = bufferSize;
+    this.ctx = new Ctx({ latencyHint: latencyHintFor(bufferSize) });
     this.room = room;
     this.maxChannels = this.ctx.destination.maxChannelCount || 2;
     this.field = this.ctx.createChannelMerger(CH);
@@ -82,8 +112,62 @@ export class SpatialEngine {
     this.master.connect(this.ctx.destination);
     // Several sources plus reverb can add up past full scale, and the sound card clips
     // that hard, which is heard as crackle. The limiter takes over as soon as it loads.
-    void insertLimiter(this.ctx, this.master, this.ctx.destination);
+    void insertLimiter(this.ctx, this.master, this.ctx.destination).then((limiter) => {
+      this.limiter = limiter;
+    });
     this.applyRoom(room, true);
+    // a few readings a second on the page; nothing here runs on the audio thread
+    this.monitor = setInterval(() => this.checkDropouts(), 250);
+  }
+
+  private checkDropouts() {
+    if (this.ctx.state !== "running") {
+      this.dropouts.restartClock();
+      return;
+    }
+    const lost = this.dropouts.push(
+      this.ctx.getOutputTimestamp() as {
+        contextTime: number;
+        performanceTime: number;
+      },
+    );
+    if (lost > 0)
+      console.warn(
+        `[audio] dropout: ${lost.toFixed(1)} ms of sound lost ` +
+          `(${this.dropouts.dropouts} so far, buffer ${(this.ctx.baseLatency * 1000).toFixed(0)} ms)`,
+      );
+  }
+
+  /** How the audio engine is doing, for the settings. Cheap: safe to call a few times a second. */
+  stats(): AudioStats {
+    const rate = this.ctx.sampleRate;
+    const bufferMs = this.ctx.baseLatency * 1000;
+    let nodes = 4 + (this.limiter ? 1 : 0) + this.decoderNodes.length + this.reverb.nodeCount;
+    for (const retiring of this.retiringDecoders.values()) nodes += retiring.length;
+    for (const s of this.sources.values()) {
+      nodes += 5 + s.encoder.length + (s.ambiRot?.length ?? 0);
+      if (s.ambiW) nodes++;
+      if (s.splitter) nodes++;
+      if (s.el) nodes++; // the media element source
+      if (s.bufSrc) nodes++;
+    }
+    return {
+      state: this.ctx.state,
+      sampleRate: rate,
+      requested: this.bufferSize,
+      bufferMs,
+      bufferSamples: Math.round((bufferMs / 1000) * rate),
+      outputLatencyMs: (this.ctx.outputLatency || 0) * 1000,
+      dropouts: this.dropouts.dropouts,
+      lostMs: this.dropouts.lostMs,
+      sinceLastMs: this.dropouts.lastAt ? performance.now() - this.dropouts.lastAt : null,
+      nodes,
+    };
+  }
+
+  /** Zero the dropout counter, e.g. before a test run. */
+  resetStats() {
+    this.dropouts.reset();
   }
 
   /** Levels are analysed when asked for, so a source nothing reacts to costs no analysis. */
@@ -129,6 +213,8 @@ export class SpatialEngine {
     const c = this.ctx as unknown as { setSinkId?: (id: string) => Promise<void> };
     if (c.setSinkId) {
       await c.setSinkId(deviceId);
+      // a new device has its own clock
+      this.dropouts.restartClock();
       this.maxChannels = this.ctx.destination.maxChannelCount || 2;
       this.decoderKey = "";
       this.applyRoom(this.room, true);
@@ -144,12 +230,12 @@ export class SpatialEngine {
     if (force) this.master.gain.value = room.masterGain;
     else this.master.gain.setTargetAtTime(room.masterGain, this.ctx.currentTime, 0.02);
     if (prev.order !== room.order) this.reverb.setOrder(room.order);
+    // only what the decoder is built from: renaming a speaker or resizing the room must not
+    // rebuild hundreds of nodes while the sound plays
     const key = JSON.stringify([
       room.outputMode,
-      room.speakers,
+      room.speakers.map((sp) => [sp.position, sp.channel]),
       room.order,
-      room.width,
-      room.length,
     ]);
     if (force || key !== this.decoderKey) {
       this.decoderKey = key;
@@ -186,9 +272,35 @@ export class SpatialEngine {
     g.send.gain.setTargetAtTime(next, this.ctx.currentTime + 0.02, 0.03);
   }
 
+  /**
+   * Builds the new decoder next to the old one and crossfades. Taking the old one apart
+   * first left a gap in the sound, heard as a dropout.
+   */
   private buildDecoder() {
-    for (const n of this.decoderNodes) n.disconnect();
-    this.decoderNodes = [];
+    const old = this.decoderNodes;
+    const oldOut = this.decoderOut;
+    const now = this.ctx.currentTime;
+    const out = this.ctx.createGain();
+    if (oldOut) {
+      out.gain.setValueAtTime(0, now);
+      out.gain.linearRampToValueAtTime(1, now + DECODER_FADE);
+      // it may still be fading in from a rebuild a moment ago
+      const from = oldOut.gain.value;
+      oldOut.gain.cancelScheduledValues(now);
+      oldOut.gain.setValueAtTime(from, now);
+      oldOut.gain.linearRampToValueAtTime(0, now + DECODER_FADE);
+      const timer = setTimeout(
+        () => {
+          this.retiringDecoders.delete(timer);
+          for (const n of old) n.disconnect();
+        },
+        DECODER_FADE * 1000 + 100,
+      );
+      this.retiringDecoders.set(timer, old);
+    }
+    out.connect(this.master);
+    this.decoderOut = out;
+    this.decoderNodes = [out];
     const { outputMode, speakers, order } = this.room;
     const spk: Speaker[] =
       outputMode === "headphones"
@@ -213,14 +325,17 @@ export class SpatialEngine {
       const wanted = Math.max(n, ...speakers.map((sp, k) => (sp.channel ?? k) + 1));
       const outCh = Math.max(1, Math.min(wanted, this.maxChannels));
       merger = this.ctx.createChannelMerger(outCh);
+      // Only touch the output layout when it really changes: the browser may reopen the
+      // sound card to apply it, which is a gap in the sound.
+      const dest = this.ctx.destination;
       try {
-        this.ctx.destination.channelCount = outCh;
-        this.ctx.destination.channelCountMode = "explicit";
-        this.ctx.destination.channelInterpretation = "discrete";
+        if (dest.channelCount !== outCh) dest.channelCount = outCh;
+        if (dest.channelCountMode !== "explicit") dest.channelCountMode = "explicit";
+        if (dest.channelInterpretation !== "discrete") dest.channelInterpretation = "discrete";
       } catch {
         /* device refuses */
       }
-      merger.connect(this.master);
+      merger.connect(out);
       this.decoderNodes.push(merger);
     }
     spk.forEach((sp, k) => {
@@ -249,7 +364,7 @@ export class SpatialEngine {
         p.positionY.value = sp.position.z;
         p.positionZ.value = sp.position.y;
         sum.connect(p);
-        p.connect(this.master);
+        p.connect(out);
         this.decoderNodes.push(p);
       } else if (merger) {
         sum.connect(merger, 0, (sp.channel ?? k) % merger.numberOfInputs); // fold extra speakers down
@@ -463,9 +578,12 @@ export class SpatialEngine {
     else if (!item.playing && wasPlaying) this.pauseSound(item.id);
   }
 
+  /** Called every frame for each moving sound while the timeline plays. */
   setPosition(id: string, position: Vec3) {
     const g = this.sources.get(id);
     if (!g) return;
+    const at = g.item.position;
+    if (at.x === position.x && at.y === position.y && at.z === position.z) return;
     g.item = { ...g.item, position };
     this.updateSource(g);
   }
@@ -473,6 +591,19 @@ export class SpatialEngine {
   private anySolo() {
     for (const s of this.sources.values()) if (s.item.solo) return true;
     return false;
+  }
+
+  /**
+   * Glide a parameter to a new value, unless that is already where it is heading. Every
+   * call adds an automation event the audio thread has to work through, and moving sounds
+   * update every frame: most of their 19 values (e.g. the channels above the room's order)
+   * do not change from one frame to the next.
+   */
+  private glide(param: AudioParam, value: number, at: number) {
+    const last = this.targets.get(param);
+    if (last !== undefined && Math.abs(last - value) < 1e-6) return;
+    this.targets.set(param, value);
+    param.setTargetAtTime(value, at, 0.03);
   }
 
   updateSource(g: SourceGraph) {
@@ -495,12 +626,12 @@ export class SpatialEngine {
     const metres = Math.hypot(rel.x, rel.y, rel.z);
     const dist = 1 / Math.max(1, metres);
     const t = this.ctx.currentTime + 0.03;
-    g.lowpass.frequency.setTargetAtTime(Math.max(800, 18000 / (1 + metres * 0.35)), t, 0.03);
-    g.input.gain.setTargetAtTime(vol, t, 0.03);
-    g.distance.gain.setTargetAtTime(dist, t, 0.03);
+    this.glide(g.lowpass.frequency, Math.max(800, 18000 / (1 + metres * 0.35)), t);
+    this.glide(g.input.gain, vol, t);
+    this.glide(g.distance.gain, dist, t);
     const coef = shCoefficients(rel);
     g.encoder.forEach((e, i) => {
-      e.gain.setTargetAtTime(orderOf(i) > order ? 0 : coef[i]!, t, 0.03);
+      this.glide(e.gain, orderOf(i) > order ? 0 : coef[i]!, t);
     });
   }
 
@@ -608,6 +739,12 @@ export class SpatialEngine {
   }
 
   destroy() {
+    clearInterval(this.monitor);
+    for (const [timer, nodes] of this.retiringDecoders) {
+      clearTimeout(timer);
+      for (const n of nodes) n.disconnect();
+    }
+    this.retiringDecoders.clear();
     for (const id of [...this.sources.keys()]) this.removeSound(id);
     this.reverb.destroy();
     void this.ctx.close();
