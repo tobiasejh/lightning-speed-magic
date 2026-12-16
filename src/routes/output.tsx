@@ -1,8 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { CoordinationOverlay } from "@/components/coordination/CoordinationOverlay";
 import { SurfaceLayer } from "@/components/stage/SurfaceLayer";
 import { paintBlend } from "@/lib/blend";
+import type { CoordinationFrame } from "@/lib/coordination";
 import {
   createVideo,
   releaseMediaElements,
@@ -49,6 +51,8 @@ export function OutputPage() {
   });
   const [outputId, setOutputId] = useState("out1");
   const [connected, setConnected] = useState(false);
+  // the coordination program, drawn over the show while it runs
+  const [coordination, setCoordination] = useState<CoordinationFrame | null>(null);
   const [stage, setStage] = useState({ w: 0, h: 0 });
   const stageRef = useRef<HTMLDivElement | null>(null);
   const maskRef = useRef<HTMLCanvasElement | null>(null);
@@ -133,9 +137,12 @@ export function OutputPage() {
           }
         }
         updatePlayback();
+      } else if (msg.type === "coordination") {
+        setCoordination(msg.frame);
       } else if (msg.type === "bye") {
         setConnected(false);
         linked = false;
+        setCoordination(null);
       }
     };
     ch.postMessage({ type: "hello", outputId: id } satisfies SyncMessage);
@@ -229,6 +236,22 @@ export function OutputPage() {
       </div>
       {output?.blendTest && (
         <div className="absolute inset-0" style={{ background: "rgb(128,128,128)" }} />
+      )}
+      {coordination && coordination.outputId === outputId && (
+        <>
+          <div className="absolute inset-0 bg-black" />
+          <div
+            className="absolute"
+            style={{
+              left: -region.x * canvas.w,
+              top: -region.y * canvas.h,
+              width: canvas.w || 1,
+              height: canvas.h || 1,
+            }}
+          >
+            <CoordinationOverlay frame={coordination} canvas={canvas} />
+          </div>
+        </>
       )}
       <canvas ref={maskRef} className="pointer-events-none absolute inset-0 size-full" />
       {!connected && (

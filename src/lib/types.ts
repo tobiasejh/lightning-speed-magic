@@ -1,4 +1,4 @@
-import type { OutlinePt, Pt } from "./warp";
+import { clampCorners, type OutlinePt, type Pt } from "./warp";
 
 /** Normalised crop rectangle (0..1) inside the source frame. */
 export type Crop = { x: number; y: number; w: number; h: number };
@@ -308,6 +308,108 @@ export const upgradeReverb = (
   return { ...defaults, ...(legacy ? presets[legacy] : undefined), ...(reverb ?? {}) };
 };
 
+/** The camera that watches the projection, and where the projected picture sits in its image. */
+export type CameraConfig = {
+  /** the camera the calibration was made with; the system default until one is calibrated */
+  deviceId?: string | undefined;
+  /** its name, to find it again if its id changes and to say which camera is missing */
+  deviceLabel?: string | undefined;
+  /** turn the camera on as soon as the show is opened (for installations that run unattended) */
+  autoStart: boolean;
+  /** the projector whose picture the camera looks at */
+  outputId: string;
+  /**
+   * Corners of that projector's picture in the camera image (0..1), in warp order:
+   * top-left, top-right, bottom-right, bottom-left. null until calibrated.
+   */
+  corners: Pt[] | null;
+  /** 0..1: how small a change in the camera image counts as movement */
+  sensitivity: number;
+};
+
+export const defaultCamera = (): CameraConfig => ({
+  autoStart: false,
+  outputId: "out1",
+  corners: null,
+  sensitivity: 0.5,
+});
+
+/** Fill in fields shows saved before the camera existed lack. */
+export const upgradeCamera = (camera?: Partial<CameraConfig> | undefined): CameraConfig => {
+  const defaults = defaultCamera();
+  const corners = camera?.corners;
+  return {
+    ...defaults,
+    ...camera,
+    // only an explicit choice starts a camera on its own
+    autoStart: camera?.autoStart === true,
+    corners: Array.isArray(corners) && corners.length === 4 ? clampCorners(corners) : null,
+    sensitivity: Math.max(0, Math.min(1, camera?.sensitivity ?? defaults.sensitivity)),
+  };
+};
+
+/**
+ * Where the coordination program measures on the wall: a surface laid exactly over a
+ * rectangle of known size. Setup only, never anything about the customer.
+ */
+export type CoordinationSetup = {
+  /** the surface that covers the measured wall area */
+  wallSurfaceId: string | null;
+  /** width of the wall area in cm */
+  widthCm: number;
+  /** height of the wall area in cm */
+  heightCm: number;
+  /** distance from the floor to the bottom edge of the wall area in cm */
+  bottomAboveFloorCm: number;
+  /** width of the person figure that shows where to stand, in cm */
+  personWidthCm: number;
+  /** height of the person figure, in cm from the floor */
+  personHeightCm: number;
+};
+
+/** The sizes the person figure may have, in cm. */
+export const PERSON_SIZE_CM = {
+  width: { min: 20, max: 150, step: 1 },
+  height: { min: 50, max: 250, step: 1 },
+};
+
+export const defaultCoordination = (): CoordinationSetup => ({
+  wallSurfaceId: null,
+  widthCm: 300,
+  heightCm: 200,
+  bottomAboveFloorCm: 0,
+  personWidthCm: 56,
+  personHeightCm: 175,
+});
+
+const clampCm = (value: unknown, min: number, max: number, fallback: number) =>
+  typeof value === "number" && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+
+/** Fill in what shows saved before the coordination program existed lack. */
+export const upgradeCoordination = (
+  setup?: Partial<CoordinationSetup> | undefined,
+): CoordinationSetup => {
+  const defaults = defaultCoordination();
+  return {
+    wallSurfaceId: typeof setup?.wallSurfaceId === "string" ? setup.wallSurfaceId : null,
+    widthCm: clampCm(setup?.widthCm, 50, 1000, defaults.widthCm),
+    heightCm: clampCm(setup?.heightCm, 50, 1000, defaults.heightCm),
+    bottomAboveFloorCm: clampCm(setup?.bottomAboveFloorCm, 0, 300, defaults.bottomAboveFloorCm),
+    personWidthCm: clampCm(
+      setup?.personWidthCm,
+      PERSON_SIZE_CM.width.min,
+      PERSON_SIZE_CM.width.max,
+      defaults.personWidthCm,
+    ),
+    personHeightCm: clampCm(
+      setup?.personHeightCm,
+      PERSON_SIZE_CM.height.min,
+      PERSON_SIZE_CM.height.max,
+      defaults.personHeightCm,
+    ),
+  };
+};
+
 export type Project = {
   version?: number;
   id: string;
@@ -326,6 +428,8 @@ export type Project = {
   timelineTracks?: TimelineTrack[];
   timelineClips?: TimelineClip[];
   soundPaths?: SoundPath[];
+  camera?: CameraConfig;
+  coordination?: CoordinationSetup;
   /** which clip was selected in the timeline when the show was saved */
   selectedClipId?: string | null;
   activePathId?: string | null;

@@ -1,3 +1,4 @@
+import type { CoordinationFrame } from "./coordination";
 import type { Globals, MediaItem, OutputScreen, Surface, TestPattern } from "./types";
 
 export type OutputSnapshot = {
@@ -23,6 +24,8 @@ export type SyncMessage =
   | { type: "media"; items: { meta: Omit<MediaItem, "url">; file: Blob }[] }
   | { type: "drop-media"; ids: string[] }
   | ClockMessage
+  /** what the coordination program shows on the wall; null when it is not running */
+  | { type: "coordination"; frame: CoordinationFrame | null }
   | { type: "bye" };
 
 const CHANNEL = "prism-output";
